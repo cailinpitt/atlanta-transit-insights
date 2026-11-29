@@ -13,6 +13,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { AtpAgent } = require('@atproto/api');
+const { trimToLimit, graphemeLength, POST_MAX_CHARS } = require('../../shared/post');
 
 // Persist session JWTs to disk and resume on subsequent runs so each cron tick
 // doesn't call agent.login() fresh (Bluesky caps createSession ~300/day +
@@ -125,19 +126,39 @@ function linkFacets(text) {
   return facets.length > 0 ? facets : undefined;
 }
 
-async function postWithImage(agent, text, imageBuffer, altText, replyRef = null) {
-  const upload = await agent.uploadBlob(imageBuffer, { encoding: 'image/jpeg' });
+// Every post goes through here, so text never exceeds Bluesky's 300-grapheme
+// cap: builders shed optional parts themselves, and anything still too long is
+// trimmed (logged) rather than rejected. `buildEmbed` builds the embed (blob
+// uploads etc.) just before posting.
+async function sendPost(agent, rawText, { replyRef = null, buildEmbed = null } = {}) {
+  const text = trimToLimit(rawText);
+  const trimmed = text !== rawText;
+  if (trimmed)
+    console.warn(
+      `bluesky: post text was ${graphemeLength(rawText)} graphemes (max ${POST_MAX_CHARS}); trimmed`,
+    );
+  const embed = buildEmbed ? await buildEmbed() : null;
   const facets = linkFacets(text);
   const result = await agent.post({
     text,
     ...(replyRef && { reply: replyRef }),
     ...(facets && { facets }),
-    embed: {
-      $type: 'app.bsky.embed.images',
-      images: [{ image: upload.data.blob, alt: altText }],
-    },
+    ...(embed && { embed }),
   });
   return { url: postUrl(result), uri: result.uri, cid: result.cid };
+}
+
+async function postWithImage(agent, text, imageBuffer, altText, replyRef = null) {
+  return sendPost(agent, text, {
+    replyRef,
+    buildEmbed: async () => {
+      const upload = await agent.uploadBlob(imageBuffer, { encoding: 'image/jpeg' });
+      return {
+        $type: 'app.bsky.embed.images',
+        images: [{ image: upload.data.blob, alt: altText }],
+      };
+    },
+  });
 }
 
 const VIDEO_SERVICE = 'https://video.bsky.app';
@@ -146,113 +167,98 @@ const MAX_POLL_ATTEMPTS = 150; // 5 min @ 2s intervals
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function postWithVideo(agent, text, videoBuffer, altText, replyRef = null) {
-  const { data: serviceAuth } = await agent.com.atproto.server.getServiceAuth({
-    aud: `did:web:${agent.dispatchUrl.host}`,
-    lxm: 'com.atproto.repo.uploadBlob',
-    exp: Math.floor(Date.now() / 1000) + 60 * 30,
-  });
-  const token = serviceAuth.token;
+  return sendPost(agent, text, {
+    replyRef,
+    buildEmbed: async () => {
+      const { data: serviceAuth } = await agent.com.atproto.server.getServiceAuth({
+        aud: `did:web:${agent.dispatchUrl.host}`,
+        lxm: 'com.atproto.repo.uploadBlob',
+        exp: Math.floor(Date.now() / 1000) + 60 * 30,
+      });
+      const token = serviceAuth.token;
 
-  const uploadUrl = new URL(`${VIDEO_SERVICE}/xrpc/app.bsky.video.uploadVideo`);
-  uploadUrl.searchParams.append('did', agent.session.did);
-  uploadUrl.searchParams.append('name', 'marta-insights.mp4');
+      const uploadUrl = new URL(`${VIDEO_SERVICE}/xrpc/app.bsky.video.uploadVideo`);
+      uploadUrl.searchParams.append('did', agent.session.did);
+      uploadUrl.searchParams.append('name', 'marta-insights.mp4');
 
-  let uploadResponse;
-  for (let attempt = 1; attempt <= 3; attempt++) {
-    uploadResponse = await fetch(uploadUrl.toString(), {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'video/mp4',
-        'Content-Length': videoBuffer.length.toString(),
-      },
-      body: videoBuffer,
-    });
-    if (uploadResponse.ok) break;
-    const errBody = await uploadResponse.json().catch(() => ({}));
-    if (attempt >= 3)
-      throw new Error(`Video upload failed after 3 attempts: ${JSON.stringify(errBody)}`);
-    await sleep(1000 * attempt);
-  }
+      let uploadResponse;
+      for (let attempt = 1; attempt <= 3; attempt++) {
+        uploadResponse = await fetch(uploadUrl.toString(), {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${token}`,
+            'Content-Type': 'video/mp4',
+            'Content-Length': videoBuffer.length.toString(),
+          },
+          body: videoBuffer,
+        });
+        if (uploadResponse.ok) break;
+        const errBody = await uploadResponse.json().catch(() => ({}));
+        if (attempt >= 3)
+          throw new Error(`Video upload failed after 3 attempts: ${JSON.stringify(errBody)}`);
+        await sleep(1000 * attempt);
+      }
 
-  const jobStatus = await uploadResponse.json();
-  let blob = jobStatus.blob;
-  const videoServiceAgent = new AtpAgent({ service: VIDEO_SERVICE });
-  let lastLogged = null;
-  let polls = 0;
+      const jobStatus = await uploadResponse.json();
+      let blob = jobStatus.blob;
+      const videoServiceAgent = new AtpAgent({ service: VIDEO_SERVICE });
+      let lastLogged = null;
+      let polls = 0;
 
-  while (!blob) {
-    if (++polls > MAX_POLL_ATTEMPTS) throw new Error('Video processing timed out');
-    await sleep(2000);
-    const { data: status } = await videoServiceAgent.app.bsky.video.getJobStatus({
-      jobId: jobStatus.jobId,
-    });
-    const state = status.jobStatus.state;
-    const progress = status.jobStatus.progress;
-    const label = progress ? `${state}: ${progress}%` : state;
-    if (label !== lastLogged) {
-      console.log(`video processing: ${label}`);
-      lastLogged = label;
-    }
-    if (status.jobStatus.blob) blob = status.jobStatus.blob;
-    else if (state === 'JOB_STATE_FAILED')
-      throw new Error(`Video processing failed: ${status.jobStatus.error || 'unknown'}`);
-  }
-
-  const facets = linkFacets(text);
-  const result = await agent.post({
-    text,
-    ...(replyRef && { reply: replyRef }),
-    ...(facets && { facets }),
-    embed: {
-      $type: 'app.bsky.embed.video',
-      video: blob,
-      alt: altText,
+      while (!blob) {
+        if (++polls > MAX_POLL_ATTEMPTS) throw new Error('Video processing timed out');
+        await sleep(2000);
+        const { data: status } = await videoServiceAgent.app.bsky.video.getJobStatus({
+          jobId: jobStatus.jobId,
+        });
+        const state = status.jobStatus.state;
+        const progress = status.jobStatus.progress;
+        const label = progress ? `${state}: ${progress}%` : state;
+        if (label !== lastLogged) {
+          console.log(`video processing: ${label}`);
+          lastLogged = label;
+        }
+        if (status.jobStatus.blob) blob = status.jobStatus.blob;
+        else if (state === 'JOB_STATE_FAILED')
+          throw new Error(`Video processing failed: ${status.jobStatus.error || 'unknown'}`);
+      }
+      return { $type: 'app.bsky.embed.video', video: blob, alt: altText };
     },
   });
-  return { url: postUrl(result), uri: result.uri, cid: result.cid };
 }
 
 async function postText(agent, text, replyRef = null) {
-  const facets = linkFacets(text);
-  const result = await agent.post({
-    text,
-    ...(replyRef && { reply: replyRef }),
-    ...(facets && { facets }),
-  });
-  return { url: postUrl(result), uri: result.uri, cid: result.cid };
+  return sendPost(agent, text, { replyRef });
 }
 
 async function postWithExternal(agent, text, link, replyRef = null) {
-  let thumb;
-  for (const thumbUrl of [link?.thumbUrl, link?.fallbackThumbUrl].filter(Boolean)) {
-    try {
-      const resp = await fetch(thumbUrl);
-      if (resp.ok) {
-        const buf = Buffer.from(await resp.arrayBuffer());
-        const ct = resp.headers.get('content-type') || 'image/png';
-        const upload = await agent.uploadBlob(buf, { encoding: ct });
-        thumb = upload.data.blob;
-        break;
+  return sendPost(agent, text, {
+    replyRef,
+    buildEmbed: async () => {
+      let thumb;
+      for (const thumbUrl of [link?.thumbUrl, link?.fallbackThumbUrl].filter(Boolean)) {
+        try {
+          const resp = await fetch(thumbUrl);
+          if (resp.ok) {
+            const buf = Buffer.from(await resp.arrayBuffer());
+            const ct = resp.headers.get('content-type') || 'image/png';
+            const upload = await agent.uploadBlob(buf, { encoding: ct });
+            thumb = upload.data.blob;
+            break;
+          }
+        } catch (_) {}
       }
-    } catch (_) {}
-  }
-  const facets = linkFacets(text);
-  const result = await agent.post({
-    text,
-    ...(replyRef && { reply: replyRef }),
-    ...(facets && { facets }),
-    embed: {
-      $type: 'app.bsky.embed.external',
-      external: {
-        uri: link.url,
-        title: link.title,
-        description: link.description,
-        ...(thumb && { thumb }),
-      },
+      return {
+        $type: 'app.bsky.embed.external',
+        external: {
+          uri: link.url,
+          title: link.title,
+          description: link.description,
+          ...(thumb && { thumb }),
+        },
+      };
     },
   });
-  return { url: postUrl(result), uri: result.uri, cid: result.cid };
 }
 
 // Quote-post (`app.bsky.embed.record`): `text` with the quoted post embedded as
@@ -260,17 +266,13 @@ async function postWithExternal(agent, text, link, replyRef = null) {
 // attach "🕵 Related observation" detector posts into an alert/roundup thread.
 // Ported from cta-insights src/shared/bluesky.js postQuote.
 async function postQuote(agent, text, quoted, replyRef = null) {
-  const facets = linkFacets(text);
-  const result = await agent.post({
-    text,
-    ...(replyRef && { reply: replyRef }),
-    ...(facets && { facets }),
-    embed: {
+  return sendPost(agent, text, {
+    replyRef,
+    buildEmbed: async () => ({
       $type: 'app.bsky.embed.record',
       record: { uri: quoted.uri, cid: quoted.cid },
-    },
+    }),
   });
-  return { url: postUrl(result), uri: result.uri, cid: result.cid };
 }
 
 // Fetch a post's record (its cid + value) from an at:// URI. Null if the URI is

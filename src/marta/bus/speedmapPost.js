@@ -1,19 +1,26 @@
 const { formatCallouts } = require('../shared/incidents');
 const { formatTimeET } = require('../shared/format');
+const { firstThatFits } = require('../../shared/post');
 
 function buildPostText(routeTitle, direction, summary, startTime, endTime, callouts = []) {
   const avg = summary.avg == null ? 'unavailable' : `${summary.avg.toFixed(1)} mph`;
   const window = `${formatTimeET(startTime)}-${formatTimeET(endTime)} ET`;
   const head = `🚦 ${routeTitle}${direction ? ` - ${direction}` : ''}\n${window} · average speed ${avg}`;
   const tail = formatCallouts(callouts);
-  return (
-    (tail ? `${head}\n${tail}\n\n` : `${head}\n\n`) +
-    'Each colored segment of the route shows how fast buses were moving there:\n' +
+  const top = tail ? `${head}\n${tail}` : head;
+  const legend =
     '🟥 under 5 mph - stopped or crawling\n' +
     '🟧 5-10 mph - slow\n' +
     '🟨 10-15 mph - moderate\n' +
-    '🟩 15+ mph - moving well'
-  );
+    '🟩 15+ mph - moving well';
+  // Bluesky caps posts at 300 graphemes: drop the legend's intro, then the
+  // legend itself (the image and alt text carry the colors), then callouts.
+  return firstThatFits([
+    `${top}\n\nEach colored segment of the route shows how fast buses were moving there:\n${legend}`,
+    `${top}\n\n${legend}`,
+    top,
+    head,
+  ]);
 }
 
 function buildAltText(routeTitle, direction, summary) {

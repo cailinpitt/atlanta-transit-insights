@@ -5,6 +5,7 @@ const {
   formatDistance,
   elapsedMinutesLabel,
 } = require('../shared/format');
+const { firstThatFits } = require('../../shared/post');
 
 function buildPostText(gap, ctx = {}, callouts = [], opts = {}) {
   const routeTitle = ctx.routeTitle || `Route ${gap.route}`;
@@ -16,6 +17,8 @@ function buildPostText(gap, ctx = {}, callouts = [], opts = {}) {
   if (before && after) where = ` between ${before} and ${after}`;
   else if (before || after) where = ` past ${before || after}`;
   else if (near) where = ` near ${near}`;
+  // Shorter fallback for long stop names: one stop instead of two.
+  const shortWhere = near ? ` near ${near}` : before || after ? ` past ${before || after}` : '';
 
   const devSuffix = (min) => {
     const d = formatDeviation(min);
@@ -44,9 +47,20 @@ function buildPostText(gap, ctx = {}, callouts = [], opts = {}) {
     ? '\n\nBoth buses here are near schedule - the gap is from trips missing between them.'
     : '';
 
-  const base = `🕳️ ${routeTitle}${direction}\n\nNo buses${where} - a ~${formatMinutes(gap.gapMin)} gap, scheduled around every ${formatMinutes(gap.expectedMin)} this hour${busesLine}${missingLine}`;
   const tail = formatCallouts(callouts);
-  return tail ? `${base}\n\n${tail}` : base;
+  const compose = ({ at = where, buses = busesLine, missing = missingLine, extra = tail } = {}) => {
+    const base = `🕳️ ${routeTitle}${direction}\n\nNo buses${at} - a ~${formatMinutes(gap.gapMin)} gap, scheduled around every ${formatMinutes(gap.expectedMin)} this hour${buses}${missing}`;
+    return extra ? `${base}\n\n${extra}` : base;
+  };
+  // Bluesky caps posts at 300 graphemes. Shed optional detail, least
+  // important first, rather than have the post rejected.
+  return firstThatFits([
+    compose(),
+    compose({ missing: '' }),
+    compose({ missing: '', buses: '' }),
+    compose({ missing: '', buses: '', at: shortWhere }),
+    compose({ missing: '', buses: '', at: shortWhere, extra: '' }),
+  ]);
 }
 
 function buildAltText(gap, ctx = {}) {

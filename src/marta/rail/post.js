@@ -9,6 +9,7 @@ const {
   formatDeviation,
 } = require('../shared/format');
 const { displayStationName } = require('./stations');
+const { firstThatFits } = require('../../shared/post');
 
 function lineTitle(line) {
   // Feed line names are SCREAMING (RED/GOLD/BLUE/GREEN); present them cleanly.
@@ -183,15 +184,21 @@ function buildSpeedmapPostText(
   const window = `${formatTimeET(startTime)}-${formatTimeET(endTime)} ET`;
   const head = `🚦 ${lineTitle(line)}${dir ? ` - ${dir}` : ''}\n${window} · average speed ${avg}`;
   const tail = formatCallouts(callouts);
-  return (
-    (tail ? `${head}\n${tail}\n\n` : `${head}\n\n`) +
-    'Each colored segment of the line shows how fast trains were moving there:\n' +
+  const top = tail ? `${head}\n${tail}` : head;
+  const legend =
     '🟥 under 15 mph - stopped or crawling\n' +
     '🟧 15-25 mph - slow\n' +
     '🟨 25-35 mph - moderate\n' +
     '🟪 35-45 mph - moving\n' +
-    '🟩 45+ mph - moving well'
-  );
+    '🟩 45+ mph - moving well';
+  // Bluesky caps posts at 300 graphemes: drop the legend's intro, then the
+  // legend itself (the image and alt text carry the colors), then callouts.
+  return firstThatFits([
+    `${top}\n\nEach colored segment of the line shows how fast trains were moving there:\n${legend}`,
+    `${top}\n\n${legend}`,
+    top,
+    head,
+  ]);
 }
 
 function buildSpeedmapAltText(line, direction, summary, terminus = null) {

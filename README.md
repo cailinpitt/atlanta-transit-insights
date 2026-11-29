@@ -98,7 +98,7 @@ Every job runs through [`bin/marta/cron-run.sh`](bin/marta/cron-run.sh), which h
 
 ### Log rotation & monitoring
 
-`cron/logrotate.conf` is a template policy; install it with `sudo scripts/install-logrotate.sh`. Health metrics (feed freshness, route validity, detector output, open incidents, per-job status) are pushed to Grafana Cloud every minute; see [MONITORING.md](docs/MONITORING.md). Liveness can also be delegated to [healthchecks.io](https://healthchecks.io) — see `scripts/configure-healthchecks.js` and `cron/healthchecks.env.example`.
+`cron/logrotate.conf` is a template policy; install it with `sudo scripts/install-logrotate.sh`. Health metrics (feed freshness, route validity, detector output, open incidents, per-job status) are pushed to Grafana Cloud every minute; see [MONITORING.md](docs/MONITORING.md).
 
 ## Scripts reference
 

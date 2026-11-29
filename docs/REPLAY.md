@@ -107,9 +107,9 @@ new credentials.
 ## Schedule
 
 `19-59/15` (see `cron/marta-crontab.txt`) — offset to `:19` so it runs after the
-`:14/15` `push-web-data.sh` refreshes `tmp/web-data/alerts.json`. The
-healthchecks.io slug `export-event-tracks` is registered in
-`scripts/configure-healthchecks.js`.
+`:14/15` `push-web-data.sh` refreshes `tmp/web-data/alerts.json`. Its run
+status shows on the health dashboard (docs/MONITORING.md) like every
+`cron-run.sh` job.
 
 ## Dev / validation
 

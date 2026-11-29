@@ -17,9 +17,9 @@ non-MARTA code that remains is:
   own equivalents under `src/marta/`.
 - **`bin/export-csv.js`** — agency-agnostic CSV generator, still called by
   `bin/marta/push-web-data.sh`.
-- **`scripts/configure-healthchecks.js`, `scripts/install-logrotate.sh`,
-  `cron/logrotate.conf`, `cron/healthchecks.env.example`** — ops tooling pending
-  a slug/path rebrand for MARTA.
+- **`scripts/install-logrotate.sh`, `cron/logrotate.conf`** — ops tooling pending
+  a path rebrand for MARTA. (The healthchecks.io tooling was removed unused;
+  job health is on the Grafana dashboard, docs/MONITORING.md.)
 
 ## The governing rule (still in force)
 
@@ -124,7 +124,7 @@ is decided — the data model underneath them changes.
 | `metra/*.js` | DELETE | After `src/metra` reference value is spent. |
 | `export-web.js`, `export-daily.js`, `export-csv.js`, `export-event-tracks.js` | PORT | Keep schema v2 + server-side pairing; strip Metra, add MARTA agency/mode. `export-event-tracks.js` ported to `bin/marta/export-event-tracks.js` (rail-only, reads `rail_observations`; cron `19-59/15`; see docs/REPLAY.md). |
 | `incident-roundup.js`, `audit-alerts.js` | PORT | Multi-signal rollup + audit. |
-| `cron-run.sh`, `push-web-data.sh` | KEEP | Rebrand R2 bucket, dispatch repo, healthchecks slugs. |
+| `cron-run.sh`, `push-web-data.sh` | KEEP | Rebrand R2 bucket, dispatch repo. |
 | `backfill-*.js`, `cleanup-metra-resolved-cancellation-replies.js` | DELETE | One-off CTA/Metra data migrations; not reusable. |
 
 ## `scripts/`
@@ -134,7 +134,7 @@ is decided — the data model underneath them changes.
 | `fetch-gtfs.js` | PORT | CTA GTFS → MARTA `google_transit.zip`. |
 | `observeBuses.js`, `observeTrains.js` | PORT | Rail observer gated on rail path. |
 | `compute-low-frequency-routes.js` | PORT | Recompute for MARTA routes. |
-| `backup-db.sh`, `restore-db.sh`, `install-logrotate.sh`, `configure-healthchecks.js` | KEEP | Rebrand. |
+| `backup-db.sh`, `restore-db.sh`, `install-logrotate.sh` | KEEP | Rebrand. |
 | Debug/replay (`demo*.js`, `render-*.js`, `replay-*.js`) | KEEP/PORT | Useful tooling; rebrand as touched. |
 | `fetch-metra-gtfs.js` | REFERENCE→DELETE | `trip_id` join reference, then delete. |
 | `fetch-signals.js`, `fetch-train-lines.js`, `observeMetra.js`, `capture-metra-cancellation.js` | DELETE | Chicago signals / CTA line geometry / Metra-only. |

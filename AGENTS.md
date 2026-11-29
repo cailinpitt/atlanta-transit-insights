@@ -103,6 +103,7 @@ THIN_GAPS_AND_PULSE,MARTA_ALERTS,MARTA_FEEDS}.md`.
 | Position archive (Parquet + manifests) | `src/marta/{positionsArchive,positionsParquet,positionsPublication}.js`, `bin/marta/export-positions.js`, `scripts/marta/migrate-positions-parquet.js`, `docs/POSITIONS.md` |
 | Ghost / effective-headway phrasing | `src/shared/ghostFormat.js` |
 | Bluesky login / threading / post | `src/marta/shared/bluesky.js` |
+| Health metrics / Grafana dashboard | `src/marta/metrics.js`, `bin/marta/export-metrics.js`, job status in `bin/marta/cron-run.sh`, `docs/MONITORING.md` |
 
 ## Operational levers (coupled or quota-related only)
 

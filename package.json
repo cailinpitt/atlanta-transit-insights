@@ -24,6 +24,7 @@
     "marta:export-positions:dry": "node bin/marta/export-positions.js --dry-run",
     "marta:migrate-positions": "node scripts/marta/migrate-positions-parquet.js",
     "marta:backfill-bus-route-ids": "node scripts/marta/backfill-bus-route-ids.js",
+    "marta:export-metrics:dry": "node bin/marta/export-metrics.js --dry-run",
     "marta:observe-bus-tripupdates": "node scripts/marta/observe-bus-tripupdates.js",
     "marta:observe-rail": "node scripts/marta/observe-rail.js",
     "marta:status": "node scripts/marta/observe-status.js",

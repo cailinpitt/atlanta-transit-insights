@@ -125,4 +125,9 @@
 # integrity-checks the snapshot, gzips it, then uploads to the private backup
 # bucket. See docs/MARTA_BACKUPS.md.
 23 4 * * * __REPO__/bin/marta/cron-run.sh backup-db /bin/bash scripts/marta/backup-db.sh >> __REPO__/state/logs/backup-db.log 2>&1
+# Health metrics → Grafana Cloud Prometheus (feed freshness, route validity,
+# detector output, open incidents, job status, host). Every minute; read-only
+# DB queries + one HEAD + one small POST. No-op until GRAFANA_METRICS_* are set
+# in .env. See docs/MONITORING.md.
+* * * * * __REPO__/bin/marta/cron-run.sh export-metrics __NODE__ bin/marta/export-metrics.js >> __REPO__/state/logs/export-metrics.log 2>&1
 # MARTA-INSIGHTS-END

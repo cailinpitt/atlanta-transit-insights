@@ -126,10 +126,23 @@ function linkFacets(text) {
   return facets.length > 0 ? facets : undefined;
 }
 
-// Every post goes through here, so text never exceeds Bluesky's 300-grapheme
-// cap: builders shed optional parts themselves, and anything still too long is
-// trimmed (logged) rather than rejected. `buildEmbed` builds the embed (blob
-// uploads etc.) just before posting.
+function accountOf(agent) {
+  return agent?.session?.handle || agent?.session?.did || null;
+}
+
+// Only logged-in agents are recorded: test doubles have no session, so tests
+// never open the real history DB.
+function recordAttempt(agent, attempt) {
+  if (!agent?.session) return;
+  require('../storage').recordPostAttempt({ account: accountOf(agent), ...attempt });
+}
+
+// Every post goes through here. Two guarantees: (1) text never exceeds
+// Bluesky's 300-grapheme cap: builders shed optional parts themselves, and
+// anything still too long is trimmed (logged) rather than rejected; and (2)
+// each attempt, including upload/embed failures, is recorded in post_attempts
+// for the health dashboard (docs/MONITORING.md). Errors still propagate.
+// `buildEmbed` runs inside the attempt so a failed blob upload counts too.
 async function sendPost(agent, rawText, { replyRef = null, buildEmbed = null } = {}) {
   const text = trimToLimit(rawText);
   const trimmed = text !== rawText;
@@ -137,15 +150,21 @@ async function sendPost(agent, rawText, { replyRef = null, buildEmbed = null } =
     console.warn(
       `bluesky: post text was ${graphemeLength(rawText)} graphemes (max ${POST_MAX_CHARS}); trimmed`,
     );
-  const embed = buildEmbed ? await buildEmbed() : null;
-  const facets = linkFacets(text);
-  const result = await agent.post({
-    text,
-    ...(replyRef && { reply: replyRef }),
-    ...(facets && { facets }),
-    ...(embed && { embed }),
-  });
-  return { url: postUrl(result), uri: result.uri, cid: result.cid };
+  try {
+    const embed = buildEmbed ? await buildEmbed() : null;
+    const facets = linkFacets(text);
+    const result = await agent.post({
+      text,
+      ...(replyRef && { reply: replyRef }),
+      ...(facets && { facets }),
+      ...(embed && { embed }),
+    });
+    recordAttempt(agent, { ok: true, trimmed });
+    return { url: postUrl(result), uri: result.uri, cid: result.cid };
+  } catch (e) {
+    recordAttempt(agent, { ok: false, trimmed, error: e.message });
+    throw e;
+  }
 }
 
 async function postWithImage(agent, text, imageBuffer, altText, replyRef = null) {

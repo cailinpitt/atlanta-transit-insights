@@ -19,4 +19,23 @@ async function runTicks(
   }
 }
 
-module.exports = { runTicks, defaultSleep };
+// Run one upstream fetch and record its outcome in feed_fetches (health
+// dashboard: an erroring feed and an empty one otherwise look the same).
+// Errors are recorded, then rethrown so callers keep their own handling.
+// `record` is injectable so tests never touch the real DB.
+function defaultRecord(outcome) {
+  require('./storage').recordFeedFetch(outcome);
+}
+
+async function trackFetch(feed, fn, record = defaultRecord) {
+  try {
+    const result = await fn();
+    record({ feed, ok: true });
+    return result;
+  } catch (e) {
+    record({ feed, ok: false, error: e.message });
+    throw e;
+  }
+}
+
+module.exports = { runTicks, defaultSleep, trackFetch };

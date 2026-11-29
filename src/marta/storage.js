@@ -236,6 +236,27 @@ function getDb() {
     CREATE INDEX IF NOT EXISTS idx_accessibility_active ON accessibility_outages(active);
     CREATE INDEX IF NOT EXISTS idx_accessibility_station ON accessibility_outages(station_slug);
     CREATE INDEX IF NOT EXISTS idx_accessibility_last_seen ON accessibility_outages(last_seen_ts);
+
+    -- Health history for bin/marta/export-metrics.js (docs/MONITORING.md); both
+    -- roll off with ROLLOFF_TABLES. One row per Bluesky post attempt (a rejected
+    -- post leaves the job's exit code at 0, so it is otherwise invisible) and
+    -- one per upstream feed fetch (an erroring feed and an empty one otherwise
+    -- look the same).
+    CREATE TABLE IF NOT EXISTS post_attempts (
+      ts INTEGER NOT NULL,
+      account TEXT,
+      ok INTEGER NOT NULL,
+      trimmed INTEGER NOT NULL DEFAULT 0,
+      error TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_post_attempts_ts ON post_attempts(ts);
+    CREATE TABLE IF NOT EXISTS feed_fetches (
+      ts INTEGER NOT NULL,
+      feed TEXT NOT NULL,
+      ok INTEGER NOT NULL,
+      error TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_feed_fetches_ts ON feed_fetches(ts);
   `);
   return _db;
 }
@@ -244,6 +265,34 @@ const fin = (v) => (Number.isFinite(v) ? v : null);
 const str = (v) => (v != null ? String(v) : null);
 
 // --- Writers (each swallows errors; ingest must never throw into a fetch) ---
+
+// Health history (docs/MONITORING.md). Error text is capped so a huge upstream
+// body can't bloat the table.
+function recordPostAttempt({ account, ok, trimmed = false, error = null }, now = Date.now()) {
+  try {
+    getDb()
+      .prepare('INSERT INTO post_attempts (ts, account, ok, trimmed, error) VALUES (?, ?, ?, ?, ?)')
+      .run(
+        now,
+        account || null,
+        ok ? 1 : 0,
+        trimmed ? 1 : 0,
+        error ? String(error).slice(0, 300) : null,
+      );
+  } catch (e) {
+    console.warn(`recordPostAttempt failed: ${e.message}`);
+  }
+}
+
+function recordFeedFetch({ feed, ok, error = null }, now = Date.now()) {
+  try {
+    getDb()
+      .prepare('INSERT INTO feed_fetches (ts, feed, ok, error) VALUES (?, ?, ?, ?)')
+      .run(now, feed, ok ? 1 : 0, error ? String(error).slice(0, 300) : null);
+  } catch (e) {
+    console.warn(`recordFeedFetch failed: ${e.message}`);
+  }
+}
 
 function recordBusObservations(vehicles, now = Date.now()) {
   if (!vehicles || vehicles.length === 0) return;
@@ -796,7 +845,13 @@ function getSnapshotTimestamps(table, sinceTs) {
     .map((r) => r.ts);
 }
 
-const ROLLOFF_TABLES = ['bus_trip_status', 'bus_trip_updates', 'rail_arrivals'];
+const ROLLOFF_TABLES = [
+  'bus_trip_status',
+  'bus_trip_updates',
+  'rail_arrivals',
+  'post_attempts',
+  'feed_fetches',
+];
 
 function rolloffOldObservations(now = Date.now()) {
   const cutoff = now - ROLLOFF_MS;
@@ -823,6 +878,8 @@ module.exports = {
   ROLLOFF_MS,
   ACCESSIBILITY_ROLLOFF_MS,
   ACCESSIBILITY_CLEAR_TICKS,
+  recordPostAttempt,
+  recordFeedFetch,
   recordBusObservations,
   recordBusTripUpdates,
   recordRailObservations,

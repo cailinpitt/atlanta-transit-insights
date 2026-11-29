@@ -9,13 +9,13 @@
 require('dotenv').config({ path: require('node:path').join(__dirname, '..', '..', '.env') });
 const { getVehiclePositions } = require('../../src/marta/bus/api');
 const { rolloffOldObservations } = require('../../src/marta/storage');
-const { runTicks } = require('../../src/marta/observeUtil');
+const { runTicks, trackFetch } = require('../../src/marta/observeUtil');
 
 const TICKS = Number(process.env.MARTA_OBSERVE_BUS_TICKS || 2);
 const INTERVAL_MS = Number(process.env.MARTA_OBSERVE_BUS_INTERVAL_MS || 30_000);
 
 async function tick() {
-  const vp = await getVehiclePositions(); // records by default
+  const vp = await trackFetch('bus', () => getVehiclePositions()); // records by default
   console.log(`observe-buses: ${vp.vehicles.length} vehicles @ ${new Date().toISOString()}`);
 }
 

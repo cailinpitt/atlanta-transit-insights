@@ -13,7 +13,7 @@
 require('dotenv').config({ path: require('node:path').join(__dirname, '..', '..', '.env') });
 const { fetchTrainData } = require('../../src/marta/rail/api');
 const { fetchStreetcarVehicles } = require('../../src/marta/streetcar/api');
-const { runTicks } = require('../../src/marta/observeUtil');
+const { runTicks, trackFetch } = require('../../src/marta/observeUtil');
 
 // Both feeds refresh positions every ~10-12s, so 6 ticks 10s apart per minute.
 const TICKS = Number(process.env.MARTA_OBSERVE_RAIL_TICKS || 6);
@@ -23,17 +23,17 @@ const INTERVAL_MS = Number(process.env.MARTA_OBSERVE_RAIL_INTERVAL_MS || 10_000)
 // a later tick. Returns whether the rail fetch succeeded.
 async function tick(
   _i,
-  { fetchRail = fetchTrainData, fetchStreetcar = fetchStreetcarVehicles } = {},
+  { fetchRail = fetchTrainData, fetchStreetcar = fetchStreetcarVehicles, record } = {},
 ) {
   let rail = null;
   try {
-    rail = await fetchRail(); // records by default
+    rail = await trackFetch('rail', () => fetchRail(), record); // records by default
   } catch (e) {
     console.error(`observe-rail: rail fetch failed: ${e.message}`);
   }
   let streetcarCount = 0;
   try {
-    const sc = await fetchStreetcar(); // records by default
+    const sc = await trackFetch('streetcar', () => fetchStreetcar(), record); // records by default
     streetcarCount = sc.vehicles.length;
   } catch (e) {
     console.warn(`observe-rail: streetcar fetch failed: ${e.message}`);

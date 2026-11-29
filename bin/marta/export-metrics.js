@@ -15,7 +15,15 @@ const Fs = require('node:fs');
 const Path = require('node:path');
 const axios = require('axios');
 const Database = require('better-sqlite3');
-const { collectDbMetrics, jobMetrics, point, toLineProtocol } = require('../../src/marta/metrics');
+const {
+  AGE_BUCKETS,
+  collectDbMetrics,
+  jobMetrics,
+  point,
+  toLineProtocol,
+} = require('../../src/marta/metrics');
+const { jobIntervals } = require('../../src/marta/cronSchedule');
+const { dayBounds } = require('../../src/marta/positionsArchive');
 const { loadRouteIdIndex } = require('../../src/marta/bus/routeIds');
 const { runBin } = require('../../src/marta/shared/runBin');
 
@@ -23,7 +31,25 @@ const REPO = Path.join(__dirname, '..', '..');
 const DB_PATH = process.env.MARTA_HISTORY_DB_PATH || Path.join(REPO, 'state', 'marta.sqlite');
 const JOB_STATUS_DIR = Path.join(REPO, 'state', 'job-status');
 const WEB_DATA_URL = 'https://data.atlantatransitalerts.app/alerts-recent.json';
+const SITE_URL = 'https://atlantatransitalerts.app/';
 const HTTP_TIMEOUT_MS = 10_000;
+const CRONTAB_TEMPLATE = Path.join(REPO, 'cron', 'marta-crontab.txt');
+const MANIFEST_PATH =
+  process.env.POSITIONS_MANIFEST_PATH || Path.join(REPO, 'state', 'positions-manifest.json');
+// The site view is re-derived only when alerts-recent.json changes (~15 min);
+// in between, the cached points are re-sent so the series stay continuous.
+const SITE_VIEW_CACHE = Path.join(REPO, 'state', 'metrics-site-view.json');
+// Files the nightly gtfs-refresh rewrites. Stale ones mean that job is broken
+// and route ids / headways are drifting from reality. (Not routes.txt itself:
+// unzip keeps MARTA's archive timestamps, so its mtime says nothing about the
+// refresh; the zip is rewritten on every download.)
+const REFRESHED_FILES = {
+  'gtfs-zip': Path.join(REPO, 'data', 'marta', 'google_transit.zip'),
+  'schedule-index':
+    process.env.MARTA_SCHEDULE_INDEX_PATH ||
+    Path.join(REPO, 'data', 'marta', 'schedule-index.json'),
+  'schedule-db': Path.join(REPO, 'data', 'marta', 'schedule.sqlite'),
+};
 
 function readNumbers(path) {
   try {
@@ -88,15 +114,122 @@ function hostMetrics() {
   return out;
 }
 
-async function webDataMetrics(now) {
+function fileAgeMetrics(now) {
+  const out = [];
+  for (const [file, path] of Object.entries(REFRESHED_FILES)) {
+    try {
+      out.push(point('marta_file_age_seconds', (now - Fs.statSync(path).mtimeMs) / 1000, { file }));
+    } catch (_e) {
+      // missing: the dashboard shows no data for it.
+    }
+  }
+  return out;
+}
+
+function jobIntervalMetrics() {
   try {
-    const res = await axios.head(WEB_DATA_URL, { timeout: HTTP_TIMEOUT_MS });
-    const modified = Date.parse(res.headers['last-modified']);
-    return [point('marta_website_data_age_seconds', (now - modified) / 1000)];
+    const intervals = jobIntervals(Fs.readFileSync(CRONTAB_TEMPLATE, 'utf8'));
+    return [...intervals].map(([job, s]) =>
+      point('marta_job_expected_interval_seconds', s, { job }),
+    );
   } catch (e) {
-    console.warn(`export-metrics: website HEAD failed (${e.message})`);
+    console.warn(`export-metrics: could not read job schedule (${e.message})`);
     return [];
   }
+}
+
+// Position archive progress: the newest Atlanta day committed to the public
+// Parquet manifest. Should be yesterday after each nightly export.
+function archiveMetrics(now) {
+  try {
+    const manifest = JSON.parse(Fs.readFileSync(MANIFEST_PATH, 'utf8'));
+    const committed = Object.entries(manifest.days || {})
+      .filter(([, e]) => e?.committed)
+      .map(([d]) => d)
+      .sort();
+    const newest = committed[committed.length - 1];
+    if (!newest) return [];
+    // Lag past the end of that Atlanta day (DST-correct).
+    const { end } = dayBounds(newest);
+    return [point('marta_positions_archive_lag_seconds', (now - end) / 1000)];
+  } catch (_e) {
+    return [];
+  }
+}
+
+async function headAge(url, name, now) {
+  try {
+    const res = await axios.head(url, { timeout: HTTP_TIMEOUT_MS });
+    const modified = Date.parse(res.headers['last-modified']);
+    return { modified, points: [point(name, (now - modified) / 1000)] };
+  } catch (e) {
+    console.warn(`export-metrics: HEAD ${url} failed (${e.message})`);
+    return { modified: null, points: [] };
+  }
+}
+
+// What visitors actually see: active incidents on the site by source and age,
+// from alerts-recent.json (the 46 stuck thin-gaps showed here as "open 24+
+// days"). Fetched only when its Last-Modified changes.
+function siteViewPoints(doc, now) {
+  const counts = new Map();
+  const oldest = new Map();
+  for (const inc of doc?.incidents || []) {
+    if (!inc?.lifecycle?.active) continue;
+    const srcs = inc.sources || [];
+    const source = srcs.includes('bot') ? (srcs.includes('marta') ? 'both' : 'bot') : 'marta';
+    const age = (now - inc.lifecycle.first_seen_ts) / 1000;
+    const bucket = AGE_BUCKETS.find(([, hi]) => age < hi)[0];
+    const key = `${source}|${bucket}`;
+    counts.set(key, (counts.get(key) || 0) + 1);
+    oldest.set(source, Math.max(oldest.get(source) || 0, age));
+  }
+  const out = [];
+  for (const source of ['bot', 'marta', 'both']) {
+    for (const [bucket] of AGE_BUCKETS)
+      out.push(
+        point('marta_site_active_incidents_by_age', counts.get(`${source}|${bucket}`) || 0, {
+          source,
+          age: bucket,
+        }),
+      );
+    if (oldest.has(source))
+      out.push(
+        point('marta_site_active_incident_oldest_age_seconds', oldest.get(source), { source }),
+      );
+  }
+  return out;
+}
+
+async function webMetrics(now) {
+  const data = await headAge(WEB_DATA_URL, 'marta_website_data_age_seconds', now);
+  const site = await headAge(SITE_URL, 'marta_website_build_age_seconds', now);
+  const out = [...data.points, ...site.points];
+
+  let cache = null;
+  try {
+    cache = JSON.parse(Fs.readFileSync(SITE_VIEW_CACHE, 'utf8'));
+  } catch (_e) {}
+  if (data.modified != null && cache?.modified !== data.modified) {
+    try {
+      const res = await axios.get(WEB_DATA_URL, { timeout: 30_000 });
+      // Ages are stored relative to the doc so cached replays stay correct.
+      cache = { modified: data.modified, fetchedAt: now, points: siteViewPoints(res.data, now) };
+      Fs.writeFileSync(SITE_VIEW_CACHE, JSON.stringify(cache));
+    } catch (e) {
+      console.warn(`export-metrics: site view fetch failed (${e.message})`);
+    }
+  }
+  if (cache?.points) {
+    const drift = (now - cache.fetchedAt) / 1000;
+    for (const p of cache.points) {
+      if (!p) continue;
+      // Advance cached ages by the time since they were computed; counts as-is.
+      const value = p.name.endsWith('_age_seconds') ? p.value + drift : p.value;
+      out.push({ ...p, value });
+    }
+  }
+  return out;
 }
 
 function pushConfig() {
@@ -128,7 +261,14 @@ async function main() {
   } finally {
     db.close();
   }
-  points.push(...jobMetrics(readJobStatuses()), ...hostMetrics(), ...(await webDataMetrics(now)));
+  points.push(
+    ...jobMetrics(readJobStatuses()),
+    ...jobIntervalMetrics(),
+    ...fileAgeMetrics(now),
+    ...archiveMetrics(now),
+    ...hostMetrics(),
+    ...(await webMetrics(now)),
+  );
   points.push(point('marta_exporter_duration_seconds', (Date.now() - started) / 1000));
 
   const body = toLineProtocol(points, now);
@@ -149,6 +289,6 @@ async function main() {
   console.log(`export-metrics: pushed ${body.split('\n').length} series`);
 }
 
-module.exports = { readJobStatuses };
+module.exports = { readJobStatuses, siteViewPoints };
 
 if (require.main === module) runBin(main);

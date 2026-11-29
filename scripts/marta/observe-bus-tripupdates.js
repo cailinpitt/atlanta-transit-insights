@@ -5,12 +5,12 @@
 // only retained when MARTA_STORE_TRIP_UPDATE_STOPS=1 because they are large.
 require('dotenv').config({ path: require('node:path').join(__dirname, '..', '..', '.env') });
 const { getTripUpdates } = require('../../src/marta/bus/api');
-const { runTicks } = require('../../src/marta/observeUtil');
+const { runTicks, trackFetch } = require('../../src/marta/observeUtil');
 
 const TICKS = Number(process.env.MARTA_OBSERVE_TU_TICKS || 1);
 
 async function tick() {
-  const tu = await getTripUpdates(); // records by default
+  const tu = await trackFetch('bus-tripupdates', () => getTripUpdates()); // records by default
   console.log(
     `observe-bus-tripupdates: ${tu.tripUpdates.length} trips @ ${new Date().toISOString()}`,
   );

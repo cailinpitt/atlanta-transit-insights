@@ -158,3 +158,119 @@ test('job status files become per-job metrics', () => {
   }
   assert.deepEqual(readJobStatuses('/nonexistent-dir'), []);
 });
+
+test('incident lifecycles: open by age bucket, oldest, and resolved durations', () => {
+  const db = freshDb();
+  db.exec(`
+    CREATE TABLE gap_events (id INTEGER PRIMARY KEY, ts INTEGER, post_uri TEXT, resolved_ts INTEGER);
+  `);
+  const gap = db.prepare('INSERT INTO gap_events (ts, post_uri, resolved_ts) VALUES (?, ?, ?)');
+  gap.run(NOW - 30 * MIN, 'at://1', null); // open, <1h
+  gap.run(NOW - 30 * 60 * MIN, 'at://2', null); // open, 1d-7d: stuck
+  gap.run(NOW - 3 * 60 * MIN, 'at://3', NOW - 2 * 60 * MIN); // closed in 60 min
+  gap.run(NOW - 2 * 60 * MIN, 'at://4', NOW - 110 * MIN); // closed in 10 min
+  gap.run(NOW - 3 * 24 * 60 * MIN, 'at://5', NOW - 2 * 24 * 60 * MIN); // closed >24h ago
+  gap.run(NOW - 10 * MIN, null, null); // never posted: ignored
+
+  const pts = collectDbMetrics(db, { now: NOW });
+  const g = (name, extra = {}) => find(pts, name, { type: 'gap', ...extra })?.value;
+  assert.equal(g('marta_open_incidents'), 2);
+  assert.equal(g('marta_open_incidents_by_age', { age: 'lt1h' }), 1);
+  assert.equal(g('marta_open_incidents_by_age', { age: '1d-7d' }), 1);
+  assert.equal(g('marta_open_incidents_by_age', { age: 'gt7d' }), 0);
+  assert.equal(g('marta_open_incident_oldest_age_seconds'), 30 * 3600);
+  assert.equal(g('marta_resolved_incidents_24h'), 2);
+  assert.equal(g('marta_resolved_incident_duration_seconds', { stat: 'p50' }), 600);
+  assert.equal(g('marta_resolved_incident_duration_seconds', { stat: 'max' }), 3600);
+});
+
+test('official alerts: long-open is fine, open but gone from the feed is flagged', () => {
+  const db = freshDb();
+  const a = db.prepare(
+    'INSERT INTO alert_posts (alert_id, first_seen_ts, last_seen_ts, resolved_ts) VALUES (?, ?, ?, ?)',
+  );
+  a.run('detour', NOW - 90 * 24 * 60 * MIN, NOW - MIN, null); // long detour, still listed
+  a.run('stuck', NOW - 2 * 60 * MIN, NOW - 45 * MIN, null); // gone from feed, never cleared
+  a.run('done', NOW - 3 * 60 * MIN, NOW - 2 * 60 * MIN, NOW - 100 * MIN);
+  const pts = collectDbMetrics(db, { now: NOW });
+  assert.equal(find(pts, 'marta_official_alerts_open_not_in_feed').value, 1);
+  assert.equal(
+    find(pts, 'marta_open_incidents_by_age', { type: 'official-alert', age: 'gt7d' }).value,
+    1,
+  );
+});
+
+test('post outcomes and feed fetch outcomes are reported per account / feed', () => {
+  const db = freshDb();
+  db.exec(`
+    CREATE TABLE post_attempts (ts INTEGER, account TEXT, ok INTEGER, trimmed INTEGER, error TEXT);
+    CREATE TABLE feed_fetches (ts INTEGER, feed TEXT, ok INTEGER, error TEXT);
+  `);
+  const p = db.prepare('INSERT INTO post_attempts VALUES (?, ?, ?, ?, ?)');
+  p.run(NOW - 5 * MIN, 'bus.bsky.social', 1, 0, null);
+  p.run(NOW - 4 * MIN, 'bus.bsky.social', 0, 0, 'grapheme too big');
+  p.run(NOW - 3 * MIN, 'bus.bsky.social', 1, 1, null);
+  p.run(NOW - 2 * 24 * 60 * MIN, 'train.bsky.social', 1, 0, null); // >24h ago
+  const f = db.prepare('INSERT INTO feed_fetches VALUES (?, ?, ?, ?)');
+  f.run(NOW - MIN, 'rail', 0, 'status code 500');
+  f.run(NOW - 2 * MIN, 'rail', 0, 'status code 500');
+  f.run(NOW - 20 * MIN, 'rail', 1, null);
+  f.run(NOW - MIN, 'bus', 1, null);
+
+  const pts = collectDbMetrics(db, { now: NOW });
+  const bus = { account: 'bus.bsky.social' };
+  assert.equal(find(pts, 'marta_posts_24h', { ...bus, result: 'ok' }).value, 2);
+  assert.equal(find(pts, 'marta_posts_24h', { ...bus, result: 'failed' }).value, 1);
+  assert.equal(find(pts, 'marta_posts_trimmed_24h', bus).value, 1);
+  assert.equal(find(pts, 'marta_post_last_ok_age_seconds', bus).value, 180);
+  assert.equal(find(pts, 'marta_posts_24h', { account: 'train.bsky.social' }), undefined);
+  assert.equal(
+    find(pts, 'marta_post_last_ok_age_seconds', { account: 'train.bsky.social' }).value,
+    2 * 24 * 3600,
+  );
+  assert.equal(find(pts, 'marta_feed_fetches_10m', { feed: 'rail', result: 'error' }).value, 2);
+  assert.equal(find(pts, 'marta_feed_fetches_10m', { feed: 'rail', result: 'ok' }).value, 0);
+  assert.equal(find(pts, 'marta_feed_last_ok_fetch_age_seconds', { feed: 'rail' }).value, 1200);
+});
+
+test('oldest stored row per feed tracks retention', () => {
+  const db = freshDb();
+  const ins = db.prepare('INSERT INTO bus_observations (ts, route) VALUES (?, ?)');
+  ins.run(NOW - 15 * 24 * 60 * MIN, '15');
+  ins.run(NOW - MIN, '15');
+  const pts = collectDbMetrics(db, { now: NOW, routeIndex: index });
+  assert.equal(
+    find(pts, 'marta_feed_oldest_row_age_seconds', { feed: 'bus' }).value,
+    15 * 24 * 3600,
+  );
+});
+
+test('site view buckets active incidents by source and age', () => {
+  const { siteViewPoints } = require('../../bin/marta/export-metrics');
+  const inc = (sources, ageH, active = true) => ({
+    sources,
+    lifecycle: { active, first_seen_ts: NOW - ageH * 3600e3 },
+  });
+  const pts = siteViewPoints(
+    {
+      incidents: [
+        inc(['bot'], 25 * 24), // stuck thin-gap
+        inc(['bot'], 0.5),
+        inc(['marta'], 90 * 24), // long detour
+        inc(['marta', 'bot'], 2),
+        inc(['bot'], 100, false), // resolved: ignored
+      ],
+    },
+    NOW,
+  ).filter(Boolean);
+  const v = (labels, name = 'marta_site_active_incidents_by_age') => find(pts, name, labels)?.value;
+  assert.equal(v({ source: 'bot', age: 'gt7d' }), 1);
+  assert.equal(v({ source: 'bot', age: 'lt1h' }), 1);
+  assert.equal(v({ source: 'marta', age: 'gt7d' }), 1);
+  assert.equal(v({ source: 'both', age: '1h-6h' }), 1);
+  assert.equal(v({ source: 'both', age: 'gt7d' }), 0);
+  assert.equal(
+    v({ source: 'bot' }, 'marta_site_active_incident_oldest_age_seconds'),
+    25 * 24 * 3600,
+  );
+});

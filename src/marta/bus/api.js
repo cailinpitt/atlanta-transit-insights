@@ -7,7 +7,9 @@
 //
 //   VehiclePositions (1 entity per active vehicle):
 //     trip.tripId            join key to static GTFS
-//     trip.routeId           PUBLIC route number ("20"), not GTFS route_id
+//     trip.routeId           was the PUBLIC route number ("20"); since 2026-11-03
+//                            it is the internal GTFS route_id ("29140"). The
+//                            fetchers normalize it back via ./routeIds.
 //     trip.directionId       UNRELIABLE (seen 0,5,9,11,14) — ignore; use trips.txt
 //     position.lat/lon       always present
 //     position.bearing       usually present
@@ -26,6 +28,7 @@
 const axios = require('axios');
 const GtfsRt = require('gtfs-realtime-bindings');
 const { withRetry } = require('../../shared/retry');
+const { normalizeRealtimeRoutes } = require('./routeIds');
 
 const VEHICLE_POSITIONS_URL =
   'https://gtfs-rt.itsmarta.com/TMGTFSRealTimeWebService/vehicle/vehiclepositions.pb';
@@ -148,14 +151,18 @@ async function fetchBuffer(url, label) {
 // pure-parser path (tests, capture scripts) never opens a DB.
 async function getVehiclePositions({ record = true } = {}) {
   const feed = decodeFeed(await fetchBuffer(VEHICLE_POSITIONS_URL, 'MARTA bus VehiclePositions'));
-  const vehicles = (feed.entity || []).map(parseVehiclePosition).filter(Boolean);
+  const vehicles = normalizeRealtimeRoutes(
+    (feed.entity || []).map(parseVehiclePosition).filter(Boolean),
+  );
   if (record) require('../storage').recordBusObservations(vehicles);
   return { feedTimestamp: longToNum(feed.header?.timestamp), vehicles };
 }
 
 async function getTripUpdates({ record = true } = {}) {
   const feed = decodeFeed(await fetchBuffer(TRIP_UPDATES_URL, 'MARTA bus TripUpdates'));
-  const tripUpdates = (feed.entity || []).map(parseTripUpdate).filter(Boolean);
+  const tripUpdates = normalizeRealtimeRoutes(
+    (feed.entity || []).map(parseTripUpdate).filter(Boolean),
+  );
   if (record) require('../storage').recordBusTripUpdates(tripUpdates);
   return { feedTimestamp: longToNum(feed.header?.timestamp), tripUpdates };
 }

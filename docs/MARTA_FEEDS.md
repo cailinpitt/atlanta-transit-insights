@@ -38,9 +38,18 @@ poll. Two endpoints: `vehicle/vehiclepositions.pb`, `tripupdate/tripupdates.pb`.
 
 ### The realtime → static join
 
-The single most important fact: **the realtime feed reports the *public* route
-number in `trip.routeId`** (e.g. `"20"`), **not** the internal GTFS `route_id`
-(e.g. `26915`). The stable shared key is `trip_id`. Canonical route:
+Until 2026-11-03 ~22:33 ET **the realtime feed reported the *public* route
+number in `trip.routeId`** (e.g. `"20"`). Since then it reports the internal
+GTFS `route_id` (e.g. `"29140"` = route 15). Every bus table keys on the public
+number, so ingest normalizes it back through `routes.txt`
+(`src/marta/bus/routeIds.js`, applied in the bus `api.js` fetchers): a known
+`route_id` becomes its `route_short_name`; a public number or an unknown value
+(static feed stale) passes through, the latter with a warning. Storing the raw
+id silently broke every detector that looks up observations by route
+(thin-gaps and bus pulse never cleared or fired again; the cancellation
+rollups read `bus_trip_status.route`). Stored rows were repaired with
+`scripts/marta/backfill-bus-route-ids.js`. The stable shared key is `trip_id`.
+Canonical route:
 
 ```
 realtime entity ──trip_id──▶ trips.txt ──route_id──▶ routes.txt
@@ -48,8 +57,8 @@ realtime entity ──trip_id──▶ trips.txt ──route_id──▶ routes.
 
 `gtfs.resolveRoute({ tripId, realtimeRouteId })` does this, falling back to
 `route_short_name` only when a trip is missing from a stale static feed. The
-realtime public number happens to equal `route_short_name`, which the join
-asserts as a drift check (`shortNameMatches`).
+normalized realtime value equals `route_short_name`, which the join asserts as
+a drift check (`shortNameMatches`).
 
 ### VehiclePositions
 
@@ -58,7 +67,7 @@ One entity per active vehicle (~180 observed midday).
 | field | notes |
 |-------|-------|
 | `trip.tripId` | join key |
-| `trip.routeId` | **public route number**, not `route_id` |
+| `trip.routeId` | internal GTFS `route_id` since 2026-11-03 (public number before); normalized to the public number at ingest |
 | `trip.directionId` | **UNRELIABLE** — observed values 0, 5, 9, 11, 14. Ignore it; take `direction_id` from `trips.txt`. |
 | `position.lat/lon` | always present |
 | `position.bearing` | integer degrees clockwise from true north. MARTA omits zero-valued fields, so `0` never appears; a missing bearing usually means heading north (0°). |

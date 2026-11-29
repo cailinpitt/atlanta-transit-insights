@@ -216,6 +216,15 @@ the manifest as `known_gaps`; keep this table in sync with `KNOWN_GAPS` in
 | 2026-10-30 | 2026-10-30 | bus, rail, streetcar | 18:40 to 19:07 | ~26.5 min gap during the deploy that fixed the rail API change |
 | 2026-11-05 | 2026-11-05 | bus, rail, streetcar | 15:37 to 17:37 | Server ran out of memory and hung; only a few scattered polls recorded |
 
+From 2026-11-03 ~22:33 until the ingest fix, bus `route` holds MARTA's internal
+GTFS `route_id` (e.g. `29140`) instead of the public route number (`15`): the
+bus feed changed what it reports in `trip.routeId` (see `docs/MARTA_FEEDS.md`).
+Rows still in the hot window were rewritten in place with
+`scripts/marta/backfill-bus-route-ids.js` and those days re-exported with
+`--reexport-date`. Days already pruned from SQLite when the backfill ran
+(2026-11-03 through about 2026-11-14) keep the raw id in their published Parquet; map it to the public
+number with `route_id` → `route_short_name` in MARTA's static `routes.txt`.
+
 On 2026-11-01 (~06:00Z to 11:00Z), 403 rail rows were stored with `event_ts`
 1h early, from a DST bug in the `EVENT_TIME` parser. The parser is fixed and
 these rows were corrected in place before the day was archived, so the archive

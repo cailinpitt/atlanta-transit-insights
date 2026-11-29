@@ -83,7 +83,7 @@ THIN_GAPS_AND_PULSE,MARTA_ALERTS,MARTA_FEEDS}.md`.
 | Live capture loop | `scripts/marta/observe-{buses,rail,bus-tripupdates}.js`, `src/marta/observeUtil.js` |
 | Schedule index (headways + active counts) | `src/marta/bus/schedule.js`, `scripts/marta/build-schedule-index.js` |
 | Static GTFS load + realtime→static join | `src/marta/gtfs.js`, `scripts/marta/fetch-static-gtfs.js` |
-| Bus / rail / streetcar feed decode | `src/marta/{bus,rail,streetcar}/api.js` |
+| Bus / rail / streetcar feed decode | `src/marta/{bus,rail,streetcar}/api.js`; bus `trip.routeId` → public number in `src/marta/bus/routeIds.js` |
 | The `pdist` analog (projection) | `src/marta/bus/shapes.js`, `src/marta/rail/lines.js` |
 | Bunching / gaps / ghosts (bus) | `src/marta/bus/{bunching,gaps,ghosts}.js` |
 | Bunching / gaps / ghosts (rail) | `src/marta/rail/{bunching,gaps,ghosts}.js` |

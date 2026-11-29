@@ -1,7 +1,8 @@
 // MARTA static GTFS loader + the realtime→static join.
 //
-// MARTA's GTFS-realtime bus feed reports the PUBLIC route number in
-// `trip.routeId` (e.g. "20"), NOT the internal GTFS `route_id` (e.g. "26915").
+// MARTA's GTFS-realtime bus feed reported the PUBLIC route number in
+// `trip.routeId` (e.g. "20") until 2026-11-03; it now sends the internal GTFS
+// `route_id` (e.g. "29140"), which bus/routeIds.js normalizes back at ingest.
 // The stable key shared by both feeds is `trip_id`, so the canonical join is:
 //
 //   realtime entity ──trip_id──▶ trips.txt ──route_id──▶ routes.txt
@@ -133,7 +134,7 @@ function loadGtfs(dir) {
     childrenByParent,
 
     // Resolve a realtime bus entity to its canonical static route. `tripId` is
-    // authoritative; `realtimeRouteId` (the public number) is only a fallback
+    // authoritative; `realtimeRouteId` (the normalized public number) is only a fallback
     // for trips missing from a stale static feed. Returns null when neither
     // resolves. `shortNameMatches` flags realtime/static disagreement so a
     // caller can log feed drift.

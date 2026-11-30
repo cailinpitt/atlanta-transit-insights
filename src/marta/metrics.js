@@ -124,9 +124,10 @@ function busRouteMetrics(db, now, routeIndex) {
   return out;
 }
 
-const RAIL_NAMES = { RED: 'Red', GOLD: 'Gold', BLUE: 'Blue', GREEN: 'Green' };
+const RAIL_NAMES = { RED: 'Red', GOLD: 'Gold', BLUE: 'Blue', GREEN: 'Green', SC: 'Streetcar' };
 
 // Vehicles per bus route / rail line in the latest poll (per-mode dashboards).
+// The streetcar (line SC) is polled separately and reports under feed=rail.
 // A route seen in the last hour but missing from the latest poll reports 0, so
 // a line going dark shows as a drop to zero rather than a series ending.
 function vehiclesByRoute(db, now, routeIndex) {
@@ -141,6 +142,12 @@ function vehiclesByRoute(db, now, routeIndex) {
       },
     },
     { feed: 'rail', table: 'rail_observations', col: 'line', name: (r) => RAIL_NAMES[r] || r },
+    {
+      feed: 'rail',
+      table: 'streetcar_observations',
+      col: 'line',
+      name: (r) => RAIL_NAMES[r] || r,
+    },
   ];
   const out = [];
   for (const { feed, table, col, name } of modes) {

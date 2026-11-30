@@ -43,7 +43,7 @@ Logic lives in `src/marta/metrics.js` (pure, tested in `test/marta/metrics.test.
 | `marta_feed_fetches_10m` | `feed`, `result` | Upstream fetches in 10 min, `ok` / `error` (`bus`, `bus-tripupdates`, `rail`, `streetcar`) |
 | `marta_feed_last_ok_fetch_age_seconds` | `feed` | Seconds since a fetch last succeeded |
 | `marta_bus_routes_seen_15m` | | Distinct bus routes in the last 15 min |
-| `marta_vehicles_by_route` | `feed` (`bus`, `rail`), `route`, `name` | Vehicles per bus route / rail line in the newest poll. Routes seen in the last hour but absent now report 0. `name` is the display label (`1 Joseph E. Lowery Blvd / 17th St`, `Red`) |
+| `marta_vehicles_by_route` | `feed` (`bus`, `rail`), `route`, `name` | Vehicles per bus route / rail line in the newest poll (the streetcar is `rail` line `SC`, name `Streetcar`). Routes seen in the last hour but absent now report 0. `name` is the display label (`1 Joseph E. Lowery Blvd / 17th St`, `Red`) |
 | `marta_bus_route_valid_ratio_15m` | | Share of those rows whose `route` is a public number in `routes.txt`. Should be 1 |
 | `marta_detections_24h` | `kind`, `detector` | `meta_signals` rows per detector in 24h |
 | `marta_disruption_events_24h` | `kind`, `source` | Posted silences (thin-gap / pulse) and their clears in 24h |

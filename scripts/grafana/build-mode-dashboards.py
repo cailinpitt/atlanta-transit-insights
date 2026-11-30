@@ -18,15 +18,16 @@ import sys
 
 DS = {"type": "prometheus", "uid": "grafanacloud-prom"}
 
-MARTA_RAIL = {"Red": "#CE242B", "Gold": "#D4A723", "Blue": "#0075B2", "Green": "#009D4B"}
+MARTA_RAIL = {"Red": "#CE242B", "Gold": "#D4A723", "Blue": "#0075B2", "Green": "#009D4B",
+              "Streetcar": "#8C8C8C"}
 CTA_TRAIN = {"Red": "#C60C30", "Blue": "#00A1DE", "Brown": "#62361B", "Green": "#009B3A",
              "Orange": "#F9461C", "Purple": "#522398", "Pink": "#E27EA6", "Yellow": "#F9E300"}
 
 AGENCIES = {
     "marta": {"prefix": "marta", "folder": "marta-bots", "tz": "America/New_York",
               "tag": "marta", "health": "marta-health", "modes": [
-        {"feed": "rail", "uid": "marta-rail-lines", "title": "MARTA rail — trains by line",
-         "unit": "trains", "kind": "line", "colors": MARTA_RAIL},
+        {"feed": "rail", "uid": "marta-rail-lines",
+         "title": "MARTA rail & streetcar — vehicles by line", "unit": "vehicles", "kind": "line", "colors": MARTA_RAIL},
         {"feed": "bus", "uid": "marta-bus-routes", "title": "MARTA buses — by route",
          "unit": "buses", "kind": "route", "many": True},
     ]},

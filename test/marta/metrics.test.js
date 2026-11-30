@@ -26,6 +26,7 @@ function freshDb() {
   db.exec(`
     CREATE TABLE bus_observations (ts INTEGER NOT NULL, route TEXT NOT NULL);
     CREATE TABLE rail_observations (ts INTEGER NOT NULL, line TEXT);
+    CREATE TABLE streetcar_observations (ts INTEGER NOT NULL, line TEXT);
     CREATE TABLE meta_signals (id INTEGER PRIMARY KEY, ts INTEGER, kind TEXT, line TEXT, source TEXT);
     CREATE TABLE disruption_events (
       id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, kind TEXT NOT NULL,
@@ -90,6 +91,7 @@ test('vehicles per route / line in the latest poll, with recently seen ones at 0
   const rail = db.prepare('INSERT INTO rail_observations (ts, line) VALUES (?, ?)');
   rail.run(NOW - 10_000, 'RED');
   rail.run(NOW - 20 * MIN, 'GOLD');
+  db.prepare('INSERT INTO streetcar_observations (ts, line) VALUES (?, ?)').run(NOW - 30_000, 'SC');
   const named = buildRouteIdIndex([
     { route_id: '29130', route_short_name: '1', route_long_name: 'Joseph E. Lowery Blvd' },
   ]);
@@ -104,6 +106,8 @@ test('vehicles per route / line in the latest poll, with recently seen ones at 0
   assert.equal(by('rail', 'RED').value, 1);
   assert.equal(by('rail', 'RED').labels.name, 'Red');
   assert.equal(by('rail', 'GOLD').value, 0);
+  assert.equal(by('rail', 'SC').value, 1);
+  assert.equal(by('rail', 'SC').labels.name, 'Streetcar');
 });
 
 test('open silence incidents use the export definition and report the oldest', () => {

@@ -29,7 +29,8 @@ AGENCIES = {
         "official": "marta",
         "gtfs_desc": "Age of the oldest file the nightly 03:30 GTFS refresh writes (zip, schedule index, schedule DB). Over 30h = the refresh is failing and schedules are drifting.",
         "rail_note": "observe-rail exits 1 when a rail fetch fails, so expect it overnight.",
-        "fetch_note": "MARTA's rail API returns HTTP 500 overnight when no trains run; that's expected.",
+        "fetch_note": "MARTA's rail API returns HTTP 500 from about 1:45 to 4:15 AM, when no trains run; that's expected.",
+        "vehicles_note": "bus is MARTA's VehiclePositions feed. bus-tripupdates is its separate TripUpdates feed (delays and cancellations, polled every 5 min): it counts trips with an update, not vehicles.",
     },
     "cta": {
         "prefix": "cta", "uid": "cta-health", "folder": "cta-bots",
@@ -42,7 +43,8 @@ AGENCIES = {
         "official": "official",
         "gtfs_desc": "Age of data/gtfs/index.json and schedule.sqlite, rewritten nightly at 03:15 by fetch-gtfs. The index throws at 7 days, taking schedule-based detection down.",
         "rail_note": "",
-        "fetch_note": "Metra's API returns HTTP 500s a few times a day.",
+        "fetch_note": "Metra's API fails about 15% of attempts (HTTP 500s and timeouts), but retries recover most of them: Polls stored shows what was lost.",
+        "vehicles_note": "A train poll is a snapshot of more than one line: the video and speedmap jobs also store single-line polls, which aren't counted.",
     },
 }
 A = AGENCIES[sys.argv[1]]
@@ -169,7 +171,7 @@ row2 = [
      "Bluesky posts rejected or errored in 24h, all accounts. A failed post leaves the job's exit code at 0, so this is the only place it shows."),
     ("Feed fetch errors (10m)", f'sum({M("feed_fetches_10m")}{{result="error"}}) or vector(0)', "none",
      steps(("green", None), ("orange", 1), ("red", 10)),
-     f"Upstream HTTP attempts that errored in the last 10 min, all feeds. {A['fetch_note']}"),
+     f"Upstream HTTP attempts that errored in the last 10 min, all feeds, counting each retry. {A['fetch_note']}"),
 ]
 if A["bus_quota"]:
     row2.append(
@@ -238,8 +240,9 @@ ts(0, 8, 8, "Feed age", [(f'max by (feed) ({M("feed_last_observation_age_seconds
    unit="s", threshold=steps(("green", None), ("red", 300)))
 ts(8, 8, 8, "Fetch errors (10 min)",
    [(f'max by (feed) ({M("feed_fetches_10m")}{{result="error"}})', "{{feed}}")],
-   desc="Upstream fetch failures per feed. An erroring feed and an empty one look identical in feed age; this tells them apart.")
-ts(16, 8, 8, "Vehicles in latest poll", [(f'max by (feed) ({M("feed_vehicles_last_poll")})', "{{feed}}")])
+   desc="Upstream fetch attempts that failed, per feed, counting each retry. An erroring feed and an empty one look identical in feed age; this tells them apart.")
+ts(16, 8, 8, "Vehicles in latest poll", [(f'max by (feed) ({M("feed_vehicles_last_poll")})', "{{feed}}")],
+   desc=A["vehicles_note"])
 y[0] += 8
 ts(0, 8, 7, "Polls stored (10 min)", [(f'max by (feed) ({M("feed_polls_10m")})', "{{feed}}")],
    desc="Expect ~20 for the 30s observers (MARTA rail/streetcar ~60, trip updates ~2).")

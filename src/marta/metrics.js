@@ -124,6 +124,49 @@ function busRouteMetrics(db, now, routeIndex) {
   return out;
 }
 
+const RAIL_NAMES = { RED: 'Red', GOLD: 'Gold', BLUE: 'Blue', GREEN: 'Green' };
+
+// Vehicles per bus route / rail line in the latest poll (per-mode dashboards).
+// A route seen in the last hour but missing from the latest poll reports 0, so
+// a line going dark shows as a drop to zero rather than a series ending.
+function vehiclesByRoute(db, now, routeIndex) {
+  const modes = [
+    {
+      feed: 'bus',
+      table: 'bus_observations',
+      col: 'route',
+      name: (r) => {
+        const long = routeIndex?.longByShort?.get(r);
+        return long ? `${r} ${long}` : r;
+      },
+    },
+    { feed: 'rail', table: 'rail_observations', col: 'line', name: (r) => RAIL_NAMES[r] || r },
+  ];
+  const out = [];
+  for (const { feed, table, col, name } of modes) {
+    if (!tableExists(db, table)) continue;
+    const last = db
+      .prepare(`SELECT MAX(ts) AS ts FROM ${table} WHERE ts >= ?`)
+      .get(now - 10 * MIN_MS).ts;
+    if (last == null) continue;
+    const counts = new Map(
+      db
+        .prepare(
+          `SELECT ${col} AS r, COUNT(*) AS n FROM ${table} WHERE ts = ? AND ${col} IS NOT NULL GROUP BY 1`,
+        )
+        .all(last)
+        .map((x) => [x.r, x.n]),
+    );
+    for (const { r } of db
+      .prepare(`SELECT DISTINCT ${col} AS r FROM ${table} WHERE ts >= ? AND ${col} IS NOT NULL`)
+      .all(now - 60 * MIN_MS))
+      if (!counts.has(r)) counts.set(r, 0);
+    for (const [r, n] of counts)
+      out.push(point('marta_vehicles_by_route', n, { feed, route: r, name: name(r) }));
+  }
+  return out;
+}
+
 // --- Detector output: how many signals each detector produced in 24h ---
 //
 // meta_signals is the cross-detector feed every detector writes (48h rolloff);
@@ -343,6 +386,7 @@ function collectDbMetrics(db, { now = Date.now(), routeIndex = null } = {}) {
   return [
     ...feedMetrics(db, now),
     ...busRouteMetrics(db, now, routeIndex),
+    ...vehiclesByRoute(db, now, routeIndex),
     ...detectionMetrics(db, now),
     ...incidentMetrics(db, now),
     ...feedFetchMetrics(db, now),

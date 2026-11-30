@@ -22,13 +22,16 @@ const DEFAULT_GTFS_DIR = Path.join(__dirname, '..', '..', '..', 'data', 'marta',
 function buildRouteIdIndex(routes) {
   const shortNames = new Set();
   const shortById = new Map();
+  const longByShort = new Map(); // "1" → "Joseph E. Lowery Blvd / 17th St" (dashboard labels)
   for (const r of routes || []) {
     const short = String(r.route_short_name || '').trim();
     if (!short) continue;
     shortNames.add(short);
     if (r.route_id) shortById.set(String(r.route_id), short);
+    const long = String(r.route_long_name || '').trim();
+    if (long) longByShort.set(short, long);
   }
-  return { shortNames, shortById };
+  return { shortNames, shortById, longByShort };
 }
 
 // Pure: map one realtime route value through the index.

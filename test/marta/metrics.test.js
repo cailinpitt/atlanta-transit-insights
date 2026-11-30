@@ -80,6 +80,32 @@ test('bus route validity drops when the feed sends internal route ids', () => {
   );
 });
 
+test('vehicles per route / line in the latest poll, with recently seen ones at 0', () => {
+  const db = freshDb();
+  const bus = db.prepare('INSERT INTO bus_observations (ts, route) VALUES (?, ?)');
+  bus.run(NOW - MIN, '1');
+  bus.run(NOW - MIN, '1');
+  bus.run(NOW - 30 * MIN, '15'); // seen this hour, gone now
+  bus.run(NOW - 90 * MIN, '2'); // not seen this hour: no series
+  const rail = db.prepare('INSERT INTO rail_observations (ts, line) VALUES (?, ?)');
+  rail.run(NOW - 10_000, 'RED');
+  rail.run(NOW - 20 * MIN, 'GOLD');
+  const named = buildRouteIdIndex([
+    { route_id: '29130', route_short_name: '1', route_long_name: 'Joseph E. Lowery Blvd' },
+  ]);
+
+  const pts = collectDbMetrics(db, { now: NOW, routeIndex: named });
+  const by = (feed, route) => find(pts, 'marta_vehicles_by_route', { feed, route });
+  assert.equal(by('bus', '1').value, 2);
+  assert.equal(by('bus', '1').labels.name, '1 Joseph E. Lowery Blvd');
+  assert.equal(by('bus', '15').value, 0);
+  assert.equal(by('bus', '15').labels.name, '15');
+  assert.equal(by('bus', '2'), undefined);
+  assert.equal(by('rail', 'RED').value, 1);
+  assert.equal(by('rail', 'RED').labels.name, 'Red');
+  assert.equal(by('rail', 'GOLD').value, 0);
+});
+
 test('open silence incidents use the export definition and report the oldest', () => {
   const db = freshDb();
   const dis = db.prepare(

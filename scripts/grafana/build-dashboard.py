@@ -328,6 +328,15 @@ if A["cta_rt"]:
        legend="table",
        desc="Every ghost check the hourly bus/train detectors made: fired, shadow (bus routes outside the posting list), or the gate that dropped it.")
     y[0] += 8
+    ts(0, 12, 7, "Service cuts open (record-only)",
+       [(f'max by (kind) ({M("service_cuts_open")})', "{{kind}} open")],
+       desc="Lines/directions where CTA has cancelled >= 3 and >= 30% of the next hour's departures (bin/train/pulse.js). Recorded, not posted, until scripts/review-service-cuts.js shows they hold up.")
+    ts(12, 12, 7, "Service cuts by line (rolling 24h)",
+       [(f'max by (name) ({M("service_cuts_opened_24h")})', "{{name}} opened"),
+        (f'max by (name) ({M("service_cuts_posted_24h")})', "{{name}} posted")],
+       legend="table",
+       desc="Episodes opened per line in the trailing 24h, and how many posted (0 while record-only).")
+    y[0] += 7
 
 # --- Posting & detectors -----------------------------------------------------
 row("Posting and detectors")

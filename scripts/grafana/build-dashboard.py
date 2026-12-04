@@ -317,6 +317,17 @@ if A["cta_rt"]:
        unit="m", minv=None, legend="table",
        desc="Scheduled start minus first seen, p50 / p90, today. Negative = flagged after the trip was due.")
     y[0] += 8
+    ts(0, 12, 8, "Ghost posts vs CTA cancellations (rolling 24h)",
+       [(f'max by (kind) ({M("ghost_fired_with_cancellations_24h")})', "{{kind}} ghosts CTA cancelled trips in"),
+        (f'max by (kind) ({M("ghost_fired_unannounced_24h")})', "{{kind}} ghosts with no CTA cancellations"),
+        (f'max by (kind) ({M("ghost_cancellation_backed_drops_24h")})', "{{kind}} dropped ghosts backed by cancellations")],
+       legend="table",
+       desc="Hourly ghost checks joined to CTA-confirmed cancellations for the same route/direction/hour. 'Dropped ... backed by cancellations' = checks the number-missing or steadiness gate dropped while cancellations explained >= 1.5 vehicles: the candidates for relaxing those gates (plan-12-4-26.md).")
+    ts(12, 12, 8, "Ghost checks by outcome (rolling 24h)",
+       [(f'max by (kind, outcome) ({M("ghost_evaluations_24h")})', "{{kind}} {{outcome}}")],
+       legend="table",
+       desc="Every ghost check the hourly bus/train detectors made: fired, shadow (bus routes outside the posting list), or the gate that dropped it.")
+    y[0] += 8
 
 # --- Posting & detectors -----------------------------------------------------
 row("Posting and detectors")

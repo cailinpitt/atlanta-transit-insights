@@ -34,9 +34,9 @@ AGENCIES = {
     "cta": {"prefix": "cta", "folder": "cta-bots", "tz": "America/Chicago",
             "tag": "cta", "health": "cta-health", "modes": [
         {"feed": "train", "uid": "cta-train-lines", "title": "CTA trains — by line",
-         "unit": "trains", "kind": "line", "colors": CTA_TRAIN},
+         "unit": "trains", "kind": "line", "colors": CTA_TRAIN, "cancellations": "train"},
         {"feed": "bus", "uid": "cta-bus-routes", "title": "CTA buses — by route",
-         "unit": "buses", "kind": "route", "many": True},
+         "unit": "buses", "kind": "route", "many": True, "cancellations": "bus"},
         {"feed": "metra", "uid": "metra-lines", "title": "Metra — trains by line",
          "unit": "trains", "kind": "line"},
     ]},
@@ -151,6 +151,54 @@ def build(agency, mode):
                     "tooltip": {"mode": "multi", "sort": "desc"}},
     })
     y += 14
+
+    # CTA trip cancellations from GTFS-realtime (cta-insights docs/CTA_GTFS_RT.md).
+    if mode.get("cancellations"):
+        csel = f'{P}_cancellations_today{{kind="{mode["cancellations"]}", name=~"$route"}}'
+        cdesc = (f"Confirmed {kind} trips CTA flagged CANCELED in its GTFS-realtime feed for today's "
+                 "service day (seen in 2+ polls, not later seen running). Resets at the 3 AM rollover.")
+        if many:
+            panels.append({
+                "type": "table", "id": next(nid), "title": f"Trips cancelled today per {kind}",
+                "description": cdesc, "gridPos": {"x": 0, "y": y, "w": 8, "h": 12}, "datasource": DS,
+                "targets": [{"refId": "A", "expr": f"max by (name) ({csel})", "instant": True,
+                             "format": "table"}],
+                "transformations": [
+                    {"id": "organize", "options": {"excludeByName": {"Time": True},
+                                                   "renameByName": {"name": kind.capitalize(), "Value": "Cancelled"}}},
+                    {"id": "sortBy", "options": {"sort": [{"field": "Cancelled", "desc": True}]}},
+                ],
+                "fieldConfig": {"defaults": {"decimals": 0, "custom": {"align": "auto"}}, "overrides": []},
+                "options": {"showHeader": True, "cellHeight": "sm",
+                            "sortBy": [{"displayName": "Cancelled", "desc": True}]},
+            })
+        else:
+            panels.append({
+                "type": "bargauge", "id": next(nid), "title": f"Trips cancelled today per {kind}",
+                "description": cdesc, "gridPos": {"x": 0, "y": y, "w": 8, "h": 12}, "datasource": DS,
+                "targets": [{"refId": "A", "expr": f"sort_desc(max by (name) ({csel}))", "instant": True,
+                             "legendFormat": "{{name}}"}],
+                "fieldConfig": {"defaults": {"min": 0, "decimals": 0, "unit": "none",
+                                             "color": {"mode": "fixed", "fixedColor": "red"}},
+                                "overrides": color_overrides(mode.get("colors"))},
+                "options": {"orientation": "horizontal", "displayMode": "gradient",
+                            "showUnfilled": True, "valueMode": "color", "namePlacement": "left",
+                            "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": False}},
+            })
+        panels.append({
+            "type": "timeseries", "id": next(nid), "title": f"Trips cancelled today per {kind} over time",
+            "description": cdesc, "gridPos": {"x": 8, "y": y, "w": 16, "h": 12}, "datasource": DS,
+            "targets": [{"refId": "A", "expr": f"{'topk(15, ' if many else '('}max by (name) ({csel}))",
+                         "legendFormat": "{{name}}"}],
+            "fieldConfig": {"defaults": {"min": 0, "decimals": 0, "unit": "none",
+                                         "custom": {"lineWidth": 2, "fillOpacity": 0,
+                                                    "showPoints": "never"}},
+                            "overrides": color_overrides(mode.get("colors"))},
+            "options": {"legend": {"displayMode": "table", "placement": "right",
+                                   "calcs": ["lastNotNull", "max"], "sortBy": "Last *", "sortDesc": True},
+                        "tooltip": {"mode": "multi", "sort": "desc"}},
+        })
+        y += 12
 
     return {
         "uid": mode["uid"], "title": mode["title"],

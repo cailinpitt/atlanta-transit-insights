@@ -27,6 +27,7 @@ AGENCIES = {
         "bot_types": "silence|roundup|gap|ghost|bunching",
         "route_valid": True, "bus_quota": False,
         "official": "marta",
+        "cta_rt": False,
         "gtfs_desc": "Age of the oldest file the nightly 03:30 GTFS refresh writes (zip, schedule index, schedule DB). Over 30h = the refresh is failing and schedules are drifting.",
         "rail_note": "observe-rail exits 1 when a rail fetch fails, so expect it overnight.",
         "fetch_note": "MARTA's rail API returns HTTP 500 from about 1:45 to 4:15 AM, when no trains run; that's expected.",
@@ -41,10 +42,11 @@ AGENCIES = {
         "bot_types": "silence|roundup",
         "route_valid": False, "bus_quota": True,
         "official": "official",
+        "cta_rt": True,
         "gtfs_desc": "Age of data/gtfs/index.json and schedule.sqlite, rewritten nightly at 03:15 by fetch-gtfs. The index throws at 7 days, taking schedule-based detection down.",
         "rail_note": "",
         "fetch_note": "Metra's API fails about 15% of attempts (HTTP 500s and timeouts), but retries recover most of them: Polls stored shows what was lost.",
-        "vehicles_note": "A train poll is a snapshot of more than one line: the video and speedmap jobs also store single-line polls, which aren't counted.",
+        "vehicles_note": "A train poll is a snapshot of more than one line: the video and speedmap jobs also store single-line polls, which aren't counted. cta-rt-bus / cta-rt-train are CTA's GTFS-realtime vehicle feed (cancellations only; Bus/Train Tracker stay the position source).",
     },
 }
 A = AGENCIES[sys.argv[1]]
@@ -259,6 +261,62 @@ else:
        threshold=steps(("green", None), ("red", 100000)),
        desc="Per endpoint and total, against the 100k/day key limit.")
 y[0] += 7
+
+# --- CTA GTFS-realtime: cancellations and agreement with the Trackers -------
+if A["cta_rt"]:
+    row("CTA GTFS-realtime (cancellations)")
+    tile_row([
+        ("GTFS-rt feed age", f'max({M("feed_last_observation_age_seconds")}{{feed="cta-rt"}})', "s",
+         steps(("green", None), ("orange", 120), ("red", 300)),
+         "Seconds since observe-cta-rt last stored a poll of CTA's GTFS-realtime feeds (every 30s)."),
+        ("Bus match vs Tracker", f'min({M("rt_tracker_match_ratio")}{{feed="bus",of="tracker"}})', "percentunit",
+         steps(("red", None), ("orange", 0.9), ("green", 0.95)),
+         "Share of buses in the newest Bus Tracker poll that the GTFS-rt vehicle feed also reports. Same source system, so this should sit near 100%.",
+         0, {"min": 0, "max": 1}),
+        ("Train match vs Tracker", f'min({M("rt_tracker_match_ratio")}{{feed="train",of="tracker"}})', "percentunit",
+         steps(("red", None), ("orange", 0.9), ("green", 0.95)),
+         "Share of trains in the newest Train Tracker poll the GTFS-rt feed also reports. It omits trains without a fresh fix and briefly drops a few, so ~95% is normal.",
+         0, {"min": 0, "max": 1}),
+        ("Train trips cancelled today", f'max({M("cancellations_today_total")}{{kind="train"}}) or vector(0)', "none",
+         steps(("blue", None)),
+         "Confirmed (seen in 2+ polls, not revoked) train trips CTA flagged CANCELED for today's service day (resets at 3 AM). Train Tracker has no cancellations; this is new data."),
+        ("Bus trips cancelled today", f'max({M("cancellations_today_total")}{{kind="bus"}}) or vector(0)', "none",
+         steps(("blue", None)),
+         "Confirmed bus trips CTA flagged CANCELED for today's service day."),
+        ("Cancelled trips due now", f'sum({M("cancellations_active_now")}) or vector(0)', "none",
+         steps(("blue", None)),
+         "Confirmed cancelled trips (bus + train) whose scheduled window covers now: service missing from the street right now."),
+        ("Revoked or withdrawn", f'sum({M("cancellations_revoked_today")}) + sum({M("cancellations_withdrawn_today")}) or vector(0)', "none",
+         steps(("green", None), ("orange", 3), ("red", 10)),
+         "Today's cancellations later seen running (revoked) or gone from the feed before their start (withdrawn). Should stay near 0; if it climbs, the CANCELED flag isn't reliable enough to post on."),
+        ("Train lead time (p50)", f'max({M("cancellation_lead_minutes")}{{kind="train",stat="p50"}})', "m",
+         steps(("blue", None)),
+         "Median minutes between CTA first flagging a train trip cancelled and its scheduled start, today. Positive = announced ahead; the basis for service-cut heads-ups."),
+    ])
+    ts(0, 8, 8, "Match vs Tracker",
+       [(f'max by (feed, of) ({M("rt_tracker_match_ratio")})', "{{feed}} (of {{of}})")],
+       unit="percentunit", maxv=1, minv=None, threshold=steps(("red", None), ("green", 0.95)),
+       desc="'of tracker' = share of Tracker vehicles the GTFS-rt feed also reports; 'of rt' = the reverse (the feed keeps buses ~1-2 min longer as they leave service).")
+    ts(8, 8, 8, "Cancelled trips today",
+       [(f'max by (kind) ({M("cancellations_today_total")})', "{{kind}} confirmed"),
+        (f'max by (kind) ({M("cancellations_revoked_today")})', "{{kind}} revoked"),
+        (f'max by (kind) ({M("cancellations_withdrawn_today")})', "{{kind}} withdrawn")],
+       legend="table",
+       desc="Cumulative for the service day; drops to 0 at the 3 AM rollover.")
+    ts(16, 8, 8, "Cancelled trips due now, and churn",
+       [(f'max by (kind) ({M("cancellations_active_now")})', "{{kind}} due now"),
+        (f'max by (kind) ({M("cancellations_churn_10m")})', "{{kind}} churn (10 min)")],
+       desc="Churn = max minus min cancelled count across polls in 10 min. Big swings mean the flag flaps and needs more than 2 sightings to confirm.")
+    y[0] += 8
+    ts(0, 8, 8, "Train cancellations today by line",
+       [(f'max by (name) ({M("cancellations_today")}{{kind="train"}})', "{{name}}")], legend="table")
+    ts(8, 8, 8, "Top bus routes by cancellations today",
+       [(f'topk(10, max by (name) ({M("cancellations_today")}{{kind="bus"}}))', "{{name}}")], legend="table")
+    ts(16, 8, 8, "Cancellation lead time",
+       [(f'max by (kind, stat) ({M("cancellation_lead_minutes")})', "{{kind}} {{stat}}")],
+       unit="m", minv=None, legend="table",
+       desc="Scheduled start minus first seen, p50 / p90, today. Negative = flagged after the trip was due.")
+    y[0] += 8
 
 # --- Posting & detectors -----------------------------------------------------
 row("Posting and detectors")

@@ -49,14 +49,22 @@ function matches({ sets, domStar, dowStar }, d) {
 }
 
 // Longest gap between consecutive runs (seconds), simulated minute by minute
-// over two weeks on a fixed calendar (UTC getters stand in for the server's
-// local clock; DST shifts are ignored). Null if it never fires.
+// over two weeks (three months for monthly jobs) on a fixed calendar (UTC
+// getters stand in for the server's local clock; DST shifts are ignored).
+// Null if it never fires.
 function maxIntervalSeconds(fields) {
   const sched = parseSchedule(fields);
   const start = Date.UTC(2026, 0, 5); // a Monday
-  const minutes = 14 * 24 * 60;
-  const runs = [];
-  for (let i = 0; i < minutes; i++) if (matches(sched, new Date(start + i * 60_000))) runs.push(i);
+  const simulate = (days) => {
+    const out = [];
+    for (let i = 0; i < days * 24 * 60; i++)
+      if (matches(sched, new Date(start + i * 60_000))) out.push(i);
+    return out;
+  };
+  // Two weeks covers every job but the monthly ones; only those pay for the
+  // longer simulation (this runs every minute in export-metrics).
+  let runs = simulate(14);
+  if (runs.length < 2) runs = simulate(92);
   if (runs.length === 0) return null;
   if (runs.length === 1) return 7 * 24 * 3600;
   let max = 0;

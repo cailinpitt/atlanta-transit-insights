@@ -97,6 +97,7 @@ THIN_GAPS_AND_PULSE,MARTA_ALERTS,MARTA_FEEDS}.md`.
 | Incident roundup (multi-signal correlation) | `bin/marta/incident-roundup.js` |
 | Cooldown / cap / callouts / meta-signals | `src/marta/shared/incidents.js` |
 | Post text + alt text | `src/marta/{bus,rail}/{bunchingPost,gapPost,ghostPost,speedmapPost,post}.js` |
+| Weekly/monthly recap threads | `src/marta/recapThread.js` (post order), `src/marta/recap.js` (windows, loaders, text), `src/marta/map/{recapScorecard,recapBunching,gapChart}.js`, `bin/marta/{bus,rail}/recap.js`, `docs/RECAP.md` |
 | Map renderers | `src/marta/map/*.js` |
 | Timelapse + dropout/bridge/ghost model | `src/marta/{bus,rail}/video.js`, `src/shared/videoTracks.js` |
 | Web export (R2 data) | `bin/marta/{export-web,export-daily}.js`, `bin/export-csv.js`, `bin/marta/push-web-data.sh`, `docs/DATA_ORIGIN.md` |

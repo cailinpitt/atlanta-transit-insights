@@ -12,7 +12,7 @@ This README is written for operators running their own copy. If you just want to
 
 ## What it posts
 
-> Each major feature has a deep-dive in [`docs/`](docs/): [bunching](docs/BUNCHING.md), [gaps](docs/GAPS.md), [ghosting](docs/GHOSTING.md), [speedmaps](docs/SPEEDMAP.md), [thin-gaps + pulse](docs/THIN_GAPS_AND_PULSE.md), [official alerts](docs/MARTA_ALERTS.md).
+> Each major feature has a deep-dive in [`docs/`](docs/): [bunching](docs/BUNCHING.md), [gaps](docs/GAPS.md), [ghosting](docs/GHOSTING.md), [speedmaps](docs/SPEEDMAP.md), [thin-gaps + pulse](docs/THIN_GAPS_AND_PULSE.md), [official alerts](docs/MARTA_ALERTS.md), [weekly/monthly recaps](docs/RECAP.md).
 
 ### Bus (`@martabusinsights`)
 - **Bunching** — clusters of buses on the same route/direction, as an annotated map with a ~10-minute timelapse reply.
@@ -22,6 +22,7 @@ This README is written for operators running their own copy. If you just want to
 - **Crowding** — a bus route color-coded by how full its buses were (from GTFS-rt occupancy), plus a "most crowded routes" rollup.
 - **Cross-route pileups** — congestion where buses from *different* routes converge on one transit center.
 - **Thin-gaps + pulse** — low-frequency routes that go dark, and higher-frequency routes that blackout entirely (posts to the alerts account).
+- **Recap** — weekly/monthly thread: a summary scorecard (bunches, gaps, cancellation rate vs the prior window, worst routes), then where buses bunched (map), headway gaps by route, and trips MARTA cancelled.
 
 ### Train (`@martatraininsights`)
 - **Bunching / gaps / ghosts** — the rail analogs, using true train positions (MARTA rail "Path A") projected onto per-line geometry.
@@ -29,6 +30,7 @@ This README is written for operators running their own copy. If you just want to
 - **Adherence** — a "running late" rollup of rail lines whose trains are materially behind schedule, from the feed's reported delay.
 - **Cross-line pileups** — multiple lines stacked at shared track / Five Points.
 - **System timelapse** — a smooth, interpolated clip of every train in service.
+- **Recap** — weekly/monthly thread: a per-line summary scorecard (bunches, gaps, stoppages vs the prior window), then headway gaps by line and the longest stretches that went without a train.
 
 ### Alerts (`@martaalertinsights`)
 - **Republished official alerts** — significant MARTA service alerts (from GTFS-rt ServiceAlerts + the OTP backend), filtered to drop elevator/ADA/construction noise, with a threaded resolved reply when they clear.
@@ -125,6 +127,7 @@ Detector bins accept `--dry-run` (write the image/text, don't post) and `--check
 | `npm run marta:rail-bunching` / `:dry` | Rail bunching detection |
 | `npm run marta:rail-ghosts` / `:dry` | Rail ghost rollup |
 | `npm run marta:rail-speedmap` / `:dry` | Rail/streetcar speedmap rotation |
+| `npm run marta:bus-recap:dry` / `marta:rail-recap:dry` | Weekly recap thread preview (`node bin/marta/{bus,rail}/recap.js --window=week\|month`) |
 | `node bin/marta/bus/{bunching,cross-bunching,pulse,thin-gaps,cancellations}.js` | Other bus jobs (see crontab) |
 | `node bin/marta/rail/{cross-bunching,timelapse}.js` | Other rail jobs |
 | `node bin/marta/alerts.js` | Official-alert republish + resolution replies |

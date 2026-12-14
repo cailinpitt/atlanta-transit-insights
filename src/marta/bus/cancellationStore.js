@@ -10,9 +10,10 @@
 // trip_id recurs on later service days, so the date is part of the identity.
 const storage = require('../storage');
 
-// Ledger rows older than this are pruned each run — the rollup only ever looks a
-// little over an hour back, so a few days of history is plenty for dedup.
-const PRUNE_MS = 5 * 24 * 60 * 60 * 1000;
+// Ledger rows older than this are pruned each run. The hourly rollup only needs
+// a little over an hour for dedup, but the monthly recap (src/marta/recap.js)
+// reads the ledger for a full calendar month plus the month before it.
+const PRUNE_MS = 70 * 24 * 60 * 60 * 1000;
 
 let _initedDb = null;
 

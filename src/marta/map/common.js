@@ -335,6 +335,17 @@ async function fitTitlePill(text, baseFontSize, maxPillWidth, { padding = 48 } =
 // Real glyph measurement via librsvg — the same renderer that draws the SVG
 // composite. librsvg's font fallback differs by host, so a per-character
 // estimator drifts; always use this for pill sizing.
+// Shrink toward `minSize`, then ellipsize, until `text` fits in `maxW`.
+async function fitText(text, maxW, size, minSize, { bold = true } = {}) {
+  let s = size;
+  while (s > minSize && (await measureTextWidth(text, s, { bold })) > maxW) s -= 1;
+  let t = text;
+  while (t.length > 4 && (await measureTextWidth(t, s, { bold })) > maxW) {
+    t = `${t.slice(0, -2).trimEnd()}…`;
+  }
+  return { text: t, size: s };
+}
+
 async function measureTextWidth(text, fontSize, { bold = false } = {}) {
   const weight = bold ? 'bold' : 'normal';
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="4000" height="${Math.ceil(fontSize * 2)}"><text x="0" y="${fontSize}" font-family="Inter, Helvetica, Arial, sans-serif" font-size="${fontSize}" font-weight="${weight}">${xmlEscape(text)}</text></svg>`;
@@ -494,6 +505,7 @@ module.exports = {
   perpendicularFromBearing,
   thinPolylinePoints,
   measureTextWidth,
+  fitText,
   fitTitlePill,
   bboxOf,
   paddedBbox,

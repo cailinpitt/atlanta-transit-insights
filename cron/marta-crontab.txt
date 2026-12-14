@@ -116,6 +116,14 @@
 # by a manifest to active + newly-resolved incidents, so R2 op churn stays tiny.
 # See docs/REPLAY.md.
 19-59/15 * * * * __REPO__/bin/marta/cron-run.sh export-event-tracks __NODE__ bin/marta/export-event-tracks.js >> __REPO__/state/logs/export-event-tracks.log 2>&1
+# Weekly + monthly recap threads (summary scorecard first, detail replies under
+# it). Weekly Sundays, monthly on the 1st, at 9:45 / 9:50 server time (Central,
+# = 10:45 / 10:50 ET). Bus → martabusinsights, rail → martatraininsights; each
+# on its own minute, clear of the posting jobs on the same account. See docs/RECAP.md.
+45 9 * * 0 __REPO__/bin/marta/cron-run.sh bus-recap __NODE__ bin/marta/bus/recap.js --window=week >> __REPO__/state/logs/bus-recap.log 2>&1
+50 9 * * 0 __REPO__/bin/marta/cron-run.sh rail-recap __NODE__ bin/marta/rail/recap.js --window=week >> __REPO__/state/logs/rail-recap.log 2>&1
+45 9 1 * * __REPO__/bin/marta/cron-run.sh bus-recap-month __NODE__ bin/marta/bus/recap.js --window=month >> __REPO__/state/logs/bus-recap.log 2>&1
+50 9 1 * * __REPO__/bin/marta/cron-run.sh rail-recap-month __NODE__ bin/marta/rail/recap.js --window=month >> __REPO__/state/logs/rail-recap.log 2>&1
 # Archive each finished Atlanta day of vehicle positions to archive/positions/ as
 # sorted Parquet, publish it to the same bucket under positions/, then trim the
 # position tables to the 14-day hot window (only verified, committed days).

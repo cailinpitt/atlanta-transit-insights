@@ -85,14 +85,16 @@ script, not the Grafana UI, since publishing overwrites the dashboard. The
 script's header has the generate + publish commands (publishing needs a
 Grafana service-account token with the Editor role). The CTA dashboard adds a
 "CTA GTFS-realtime (cancellations)" row (`cta_rt: True` in `AGENCIES`): feed
-age, agreement with Bus/Train Tracker, and today's trip cancellations; see
-cta-insights `docs/CTA_GTFS_RT.md`.
+age, agreement with Bus/Train Tracker, today's trip cancellations and the
+share CTA reversed, ghost and service-cut panels, and record-only L on-time
+performance; see cta-insights `docs/CTA_GTFS_RT.md`.
 
 The per-mode "vehicles by line / route" dashboards (MARTA rail and buses;
 CTA trains and buses; Metra) are generated the same way by
 `scripts/grafana/build-mode-dashboards.py` (`marta|cta <out-dir>`), from
 `*_vehicles_by_route`; the CTA train and bus dashboards also chart
-`cta_cancellations_today` per line / route. Every dashboard links to the others through its
+`cta_cancellations_today` per line / route, and the train dashboard charts
+on-time share and running delay per line. Every dashboard links to the others through its
 "Dashboards" menu (dashboards tagged with the agency).
 
 ## Job status files

@@ -34,7 +34,8 @@ AGENCIES = {
     "cta": {"prefix": "cta", "folder": "cta-bots", "tz": "America/Chicago",
             "tag": "cta", "health": "cta-health", "modes": [
         {"feed": "train", "uid": "cta-train-lines", "title": "CTA trains — by line",
-         "unit": "trains", "kind": "line", "colors": CTA_TRAIN, "cancellations": "train"},
+         "unit": "trains", "kind": "line", "colors": CTA_TRAIN, "cancellations": "train",
+         "on_time": True},
         {"feed": "bus", "uid": "cta-bus-routes", "title": "CTA buses — by route",
          "unit": "buses", "kind": "route", "many": True, "cancellations": "bus"},
         {"feed": "metra", "uid": "metra-lines", "title": "Metra — trains by line",
@@ -199,6 +200,31 @@ def build(agency, mode):
                         "tooltip": {"mode": "multi", "sort": "desc"}},
         })
         y += 12
+
+    # L on-time performance, record-only (cta-insights src/shared/trainDelays.js).
+    if mode.get("on_time"):
+        for x, title, metric, unit_, desc in [
+            (0, "On-time share today", "train_on_time_share_today", "percentunit",
+             "Share of today's finished trips that reached their last stop between 1 min early and "
+             "5 min late, per CTA's trip-update forecast. Record-only; a trend, not a precise figure."),
+            (12, "Running trains: median delay", "train_delay_running_median_minutes", "m",
+             "Median minutes late (+) / early (-) of trains running now, at their next stop."),
+        ]:
+            panels.append({
+                "type": "timeseries", "id": next(nid), "title": title, "description": desc,
+                "gridPos": {"x": x, "y": y, "w": 12, "h": 10}, "datasource": DS,
+                "targets": [{"refId": "A", "expr": f'max by (name) ({P}_{metric}{{name=~"$route"}})',
+                             "legendFormat": "{{name}}"}],
+                "fieldConfig": {"defaults": {"unit": unit_, "decimals": 1,
+                                             **({"min": 0, "max": 1} if unit_ == "percentunit" else {}),
+                                             "custom": {"lineWidth": 2, "fillOpacity": 0,
+                                                        "showPoints": "never"}},
+                                "overrides": color_overrides(mode.get("colors"))},
+                "options": {"legend": {"displayMode": "table", "placement": "bottom",
+                                       "calcs": ["lastNotNull", "mean"]},
+                            "tooltip": {"mode": "multi", "sort": "desc"}},
+            })
+        y += 10
 
     return {
         "uid": mode["uid"], "title": mode["title"],

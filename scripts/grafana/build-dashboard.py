@@ -286,9 +286,14 @@ if A["cta_rt"]:
         ("Cancelled trips due now", f'sum({M("cancellations_active_now")}) or vector(0)', "none",
          steps(("blue", None)),
          "Confirmed cancelled trips (bus + train) whose scheduled window covers now: service missing from the street right now."),
-        ("Revoked or withdrawn", f'sum({M("cancellations_revoked_today")}) + sum({M("cancellations_withdrawn_today")}) or vector(0)', "none",
-         steps(("green", None), ("orange", 3), ("red", 10)),
-         "Today's cancellations later seen running (revoked) or gone from the feed before their start (withdrawn). Should stay near 0; if it climbs, the CANCELED flag isn't reliable enough to post on."),
+        ("Reversed share (today)",
+         f'(sum({M("cancellations_revoked_today")}) + sum({M("cancellations_withdrawn_today")})) / clamp_min(sum({M("cancellations_today_total")}) + sum({M("cancellations_revoked_today")}), 1)',
+         "percentunit",
+         steps(("green", None), ("orange", 0.15), ("red", 0.25)),
+         "Share of today's cancellations (bus + train) CTA reversed: later seen running (revoked) or dropped from the feed before their start (withdrawn). "
+         "~5-15% is normal: Dec 7-13, the train was on the line at the revoke in 70% of revokes, i.e. CTA reinstated the trip; stats already exclude them. "
+         "Above 25% the flag is getting unreliable (service-cut posts would overstate).",
+         0, {"min": 0, "max": 1}),
         ("Train lead time (p50)", f'max({M("cancellation_lead_minutes")}{{kind="train",stat="p50"}})', "m",
          steps(("blue", None)),
          "Median minutes between CTA first flagging a train trip cancelled and its scheduled start, today. Positive = announced ahead; the basis for service-cut heads-ups."),
@@ -322,21 +327,36 @@ if A["cta_rt"]:
         (f'max by (kind) ({M("ghost_fired_unannounced_24h")})', "{{kind}} ghosts with no CTA cancellations"),
         (f'max by (kind) ({M("ghost_cancellation_backed_drops_24h")})', "{{kind}} dropped ghosts backed by cancellations")],
        legend="table",
-       desc="Hourly ghost checks joined to CTA-confirmed cancellations for the same route/direction/hour. 'Dropped ... backed by cancellations' = checks the number-missing or steadiness gate dropped while cancellations explained >= 1.5 vehicles: the candidates for relaxing those gates (plan-12-4-26.md).")
+       desc="Hourly ghost checks joined to CTA-confirmed cancellations for the same route/direction/hour. 'Dropped ... backed by cancellations' = checks the number-missing or steadiness gate dropped while cancellations covered >= 1.5 vehicles. Since 2026-12-13 those with >= 2 missing fire anyway (cancellation-backed override), so what's left here is < 2 missing.")
     ts(12, 12, 8, "Ghost checks by outcome (rolling 24h)",
        [(f'max by (kind, outcome) ({M("ghost_evaluations_24h")})', "{{kind}} {{outcome}}")],
        legend="table",
        desc="Every ghost check the hourly bus/train detectors made: fired, shadow (bus routes outside the posting list), or the gate that dropped it.")
     y[0] += 8
-    ts(0, 12, 7, "Service cuts open (record-only)",
+    ts(0, 12, 7, "Service cuts open",
        [(f'max by (kind) ({M("service_cuts_open")})', "{{kind}} open")],
-       desc="Lines/directions where CTA has cancelled >= 3 and >= 30% of the next hour's departures (bin/train/pulse.js). Recorded, not posted, until scripts/review-service-cuts.js shows they hold up.")
+       desc="Lines/directions where CTA has cancelled >= 3 and >= 30% of the next hour's departures (bin/train/pulse.js), recorded. One post per episode to @ctaalertinsights once it reaches >= 4 and >= 40% (since 2026-12-13).")
     ts(12, 12, 7, "Service cuts by line (rolling 24h)",
        [(f'max by (name) ({M("service_cuts_opened_24h")})', "{{name}} opened"),
         (f'max by (name) ({M("service_cuts_posted_24h")})', "{{name}} posted")],
        legend="table",
-       desc="Episodes opened per line in the trailing 24h, and how many posted (0 while record-only).")
+       desc="Episodes opened per line in the trailing 24h, and how many posted (>= 4 and >= 40%).")
     y[0] += 7
+    ts(0, 8, 8, "L on-time share today (record-only)",
+       [(f'max by (name) ({M("train_on_time_share_today")})', "{{name}}")],
+       unit="percentunit", maxv=1, legend="table",
+       desc="Share of today's finished train trips that reached their last stop between 1 min early and 5 min late, per CTA's trip-update forecast with <= 3 stops to go (src/shared/trainDelays.js). "
+            "CTA runs the L by headway and sometimes re-tags trains to other trips, so read it as a trend, not a precise figure.")
+    ts(8, 8, 8, "L running trains: median delay",
+       [(f'max by (name) ({M("train_delay_running_median_minutes")})', "{{name}}")],
+       unit="m", minv=None, legend="table",
+       desc="Median minutes late (+) / early (-) of trains running now, predicted arrival at their next stop minus that stop's schedule. Trains reading > 10 min early are dropped as wrong trip tags.")
+    ts(16, 8, 8, "L trips tracked today",
+       [(f'max by (name) ({M("train_trips_finished_today")})', "{{name}} finished"),
+        (f'sum({M("train_delay_running")})', "running now (all lines)")],
+       legend="table",
+       desc="Finished = trips with a last-stop forecast taken within 3 stops of the end; the on-time share's denominator.")
+    y[0] += 8
 
 # --- Posting & detectors -----------------------------------------------------
 row("Posting and detectors")

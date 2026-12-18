@@ -13,7 +13,7 @@ const argv = require('minimist')(process.argv.slice(2));
 const { loadGtfs } = require('../../../src/marta/gtfs');
 const { loadShapes } = require('../../../src/marta/bus/shapes');
 const { buildLineGeometry } = require('../../../src/marta/rail/lines');
-const { latestTrainPositions } = require('../../../src/marta/rail/trains');
+const { latestTrainPositions, STALE_MS } = require('../../../src/marta/rail/trains');
 const { detectCrossLineBunches, groupByLine } = require('../../../src/marta/rail/crossBunching');
 const { nearestStop } = require('../../../src/marta/bus/stops');
 const storage = require('../../../src/marta/storage');
@@ -105,7 +105,7 @@ async function main() {
     return;
   }
 
-  const trains = latestTrainPositions(rows, lineGeom, { now });
+  const trains = latestTrainPositions(rows, lineGeom, { now, maxReportAgeMs: STALE_MS });
   const clusters = detectCrossLineBunches(trains);
   if (!argv['dry-run']) {
     const closed = incidents.reconcileBunchingEvents({

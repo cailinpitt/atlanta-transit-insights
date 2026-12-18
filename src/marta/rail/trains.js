@@ -14,10 +14,14 @@ function motionSign(deltaFt) {
 // `observations` are rail_observations rows
 // { ts, train_id, line, direction, lat, lon, delay_sec }. Returns one entry per
 // (line, direction, train) — the freshest, projected, dropping stale/off-route.
+// `maxReportAgeMs` also drops trains whose own feed timestamp is old. `ts` is our
+// poll time, so a frozen or leftover row looks current without it. Bunching
+// needs this; gap detection does not, since removing a stopped train would open
+// a gap that isn't there.
 function latestTrainPositions(
   observations,
   lineGeom,
-  { now = Date.now(), staleMs = STALE_MS } = {},
+  { now = Date.now(), staleMs = STALE_MS, maxReportAgeMs = Infinity } = {},
 ) {
   const latest = new Map();
   const history = new Map();
@@ -36,6 +40,8 @@ function latestTrainPositions(
   const out = [];
   for (const o of latest.values()) {
     if (now - o.ts > staleMs) continue;
+    const reportedAt = o.event_ts ?? o.eventTs ?? o.ts;
+    if (now - reportedAt > maxReportAgeMs) continue;
     const proj = projectTrain(lineGeom, o);
     if (!proj) continue;
     const pts = (history.get(`${o.line}/${o.direction}/${o.train_id ?? o.trainId}`) || []).sort(

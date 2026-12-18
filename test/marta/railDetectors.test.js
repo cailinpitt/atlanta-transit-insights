@@ -190,6 +190,24 @@ test('latestTrainPositions keeps the freshest fix per train and drops stale ones
   assert.ok(Math.abs(out[0].distFt - 3000) < 50, 'used the fresher vertex-5 fix');
 });
 
+test('latestTrainPositions can drop a freshly polled row with an old feed timestamp', () => {
+  const now = 1_781_000_000_000;
+  const row = (id, ageMs) => ({
+    ts: now - 1_000,
+    event_ts: ageMs == null ? null : now - ageMs,
+    train_id: id,
+    line: 'RED',
+    direction: 'N',
+    lat: V[3].lat,
+    lon: V[3].lon,
+  });
+  const rows = [row('fresh', 30_000), row('frozen', 5 * 60_000), row('unstamped', null)];
+  const ids = (opts) =>
+    latestTrainPositions(rows, lineGeom, { now, ...opts }).map((t) => t.trainId);
+  assert.deepEqual(ids(), ['fresh', 'frozen', 'unstamped']);
+  assert.deepEqual(ids({ maxReportAgeMs: 3 * 60_000 }), ['fresh', 'unstamped']);
+});
+
 test('ramping service is judged against the hour the window covers', () => {
   // 11:07 window is mostly 10 o'clock service (4 + 4), not the 8 + 8 of 11:30.
   const index = {

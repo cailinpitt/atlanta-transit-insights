@@ -3,7 +3,7 @@
 // (line, direction) and with a rail-scale threshold (trains are far longer than
 // bus headways, so "bunched" means within ~half a mile, not ~2 blocks).
 const { haversineFt, terminalZoneFt } = require('../../shared/geo');
-const { latestTrainPositions } = require('./trains');
+const { latestTrainPositions, STALE_MS } = require('./trains');
 
 const RAIL_BUNCH_THRESHOLD_FT = 2640; // ~0.5 mi
 const GEO_SLACK_FT = 1000; // straight-line vs along-line slack (curves, parallel track)
@@ -142,7 +142,9 @@ function detectRailBunching(
 
 // Convenience: project rail observations and detect.
 function railBunchesFromObservations(observations, { lineGeom, now = Date.now() } = {}) {
-  return detectRailBunching(latestTrainPositions(observations, lineGeom, { now }));
+  return detectRailBunching(
+    latestTrainPositions(observations, lineGeom, { now, maxReportAgeMs: STALE_MS }),
+  );
 }
 
 module.exports = {

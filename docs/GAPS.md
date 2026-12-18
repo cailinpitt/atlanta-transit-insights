@@ -69,6 +69,9 @@ The number is intentionally crude. It's only used as a *ratio* against the sched
 4. For each surviving gap, find the stops **flanking** it (`flankBefore` behind the trailing bus, `flankAfter` ahead of the leading bus, with lat/lon) to name the stretch as a range in the post and label both ends on the map. Falls back to a single anchor ("near X") when a flank is missing.
 5. Sort surviving gaps by `ratio` desc — biggest deviations first.
 
+A spacing gap is dropped when a bus of the same route and direction on another
+pattern (short turn, branch) is on that street inside it.
+
 ### Trains — `src/marta/rail/gaps.js`
 
 Same idea on the per-line geometry, with `ABSOLUTE_MIN_MIN = 12` (rail headways are tighter) and `headwayForLine` for the expected value. The detector itself only returns the spacing gap; the flanking + midpoint **stations** are attached afterward by the bin (`bin/marta/rail/gaps.js`) via `gapStationContext(stationsOnLine(line, gap.line), gap)` (`src/marta/rail/stations.js`), which projects the static `rail-stations.json` roster onto the line's geometry. The post (`src/marta/rail/post.js`) names the flanking stations and renders the gap onto a line map (`src/marta/map/railIncidents.js`) — white station dots + name pills on the flanks, pushed perpendicular off the line so the L/N train discs don't bury them.

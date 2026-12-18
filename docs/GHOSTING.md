@@ -37,6 +37,11 @@ active_in_hour_H += (min(arrival, H_end) - max(departure, H_start)) / 3600
 
 A 90-minute trip running 16:30–18:00 contributes 0.5 to hour 16, 1.0 to hour 17, 0 to hour 18. Summed across all scheduled trips this gives the mean number of vehicles that *should* be simultaneously running, hour by hour — the apples-to-apples comparison for a snapshot count of live vehicles. (An earlier-generation `duration / headway` stand-in over-estimates during ramp hours and produces false ghosts at service start; the area-under-curve definition avoids that.)
 
+The observations cover the trailing hour, so the expected count does too:
+`activeOverTrailingHour` interpolates between the hourly samples and never
+exceeds the current hour's. Comparing a 6:07 window with the 6:30 schedule
+reported missing vehicles at every ramp-up.
+
 ### Step 2 — observing live service
 
 The observe loop (`scripts/marta/observe-buses.js`, `scripts/marta/observe-rail.js`) records every active vehicle into `state/marta.sqlite` (`src/marta/storage.js`) at ~30s density, with a 14-day hot window (older days are archived, see `docs/POSITIONS.md`). The ghost detector only looks back one hour.

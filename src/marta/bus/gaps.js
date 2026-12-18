@@ -7,7 +7,7 @@
 // position comes from projecting GTFS-rt positions onto the trip's shape, and
 // the expected headway comes from the scheduled-headway index (schedule.js).
 const { terminalZoneFt } = require('../../shared/geo');
-const { projectObservation } = require('./shapes');
+const { projectObservation, projectToShape } = require('./shapes');
 const { loadScheduleIndex, headwayForShape, headwayForRoute } = require('./schedule');
 const { stopsNearShape } = require('./stops');
 
@@ -18,6 +18,8 @@ const TYPICAL_SPEED_FT_PER_MIN = 880;
 const RATIO_THRESHOLD = 2.5;
 // Floor so low-frequency routes (30-min headway) don't fire on every minor drift.
 const ABSOLUTE_MIN_MIN = 15;
+// How close a bus on another shape must be to count as serving this one.
+const SHARED_STREET_FT = 300;
 
 // Detect gaps from a set of enriched vehicles. Pure; all schedule/geometry
 // access is injected so it unit-tests without GTFS or an index on disk.
@@ -26,7 +28,12 @@ const ABSOLUTE_MIN_MIN = 15;
 //   headwayFor: (shapeId) => expected headway minutes, or null to skip the shape
 //   lengthFor:  (shapeId) => shape length in feet
 //   stopsFor:   (shapeId) => [{ stopName, distFt, lat, lon }] for flank naming (optional)
-function detectBusGaps(vehicles, { headwayFor, lengthFor, stopsFor, now = Date.now() } = {}) {
+//   othersFor:  (shapeId) => along-shape feet of same-route, same-direction buses
+//               running OTHER shapes (short turns, branches) that share the street
+function detectBusGaps(
+  vehicles,
+  { headwayFor, lengthFor, stopsFor, othersFor, now = Date.now() } = {},
+) {
   const fresh = (vehicles || []).filter(
     (v) => v.tmstmp != null && now - v.tmstmp < STALE_MS && Number.isFinite(v.distFt),
   );
@@ -48,6 +55,7 @@ function detectBusGaps(vehicles, { headwayFor, lengthFor, stopsFor, now = Date.n
     const zoneFt = terminalZoneFt(lengthFt);
     const stops = (stopsFor?.(shapeId) || []).filter((s) => s.distFt != null);
 
+    const others = othersFor?.(shapeId) || [];
     const sorted = [...group].sort((a, b) => a.distFt - b.distFt);
     for (let i = 0; i < sorted.length - 1; i++) {
       const a = sorted[i]; // trailing (lower distFt)
@@ -63,6 +71,7 @@ function detectBusGaps(vehicles, { headwayFor, lengthFor, stopsFor, now = Date.n
       if (gapMin < ABSOLUTE_MIN_MIN) continue;
       const ratio = gapMin / expectedMin;
       if (ratio < RATIO_THRESHOLD) continue;
+      if (others.some((d) => d > a.distFt && d < b.distFt)) continue;
 
       // The stop just outside each bus, so a post can name the empty stretch as
       // a range ("between A and B") rather than one point.
@@ -135,6 +144,17 @@ function gapsFromObservations(observations, { gtfs, shapes, index, now = Date.no
       return rd ? headwayForRoute(idx, rd.route, rd.direction, nowDate) : null;
     },
     lengthFor: (shapeId) => shapes.get(shapeId)?.lengthFt || 0,
+    othersFor: (shapeId) => {
+      const rd = shapeRouteDir.get(shapeId);
+      const out = [];
+      for (const v of vehicles) {
+        if (v.shapeId === shapeId || now - v.tmstmp >= STALE_MS) continue;
+        if (v.route !== rd?.route || v.direction !== rd?.direction) continue;
+        const p = projectToShape(shapes.get(shapeId), v.lat, v.lon);
+        if (p && p.offsetFt <= SHARED_STREET_FT) out.push(p.distFt);
+      }
+      return out;
+    },
     stopsFor: (shapeId) => stopsNearShape(gtfs, shapes.get(shapeId), 0, Infinity),
   });
 }

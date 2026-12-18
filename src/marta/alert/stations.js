@@ -142,7 +142,71 @@ function extractAlertStations({ headline, description, lines }) {
   return { affectedFromStation, affectedToStation, mentionedStations };
 }
 
+// Prose spellings that differ from the roster name.
+const STATION_ALIASES = {
+  'ARTS CENTER Station': ['art center'],
+  'BROOKHAVEN-OGLETHORPE Station': ['brookhaven', 'oglethorpe'],
+  'EDGEWOOD-CANDLER PARK Station': ['candler park', 'edgewood'],
+  'FIVE POINTS Station': ['five point', 'five pt', 'five pts', 'five poins'],
+  'GEORGIA STATE Station': ['ga state', 'ga st'],
+  'HAMILTON E HOLMES Station': ['h e holmes', 'he holmes', 'holmes'],
+  'INMAN PARK-REYNOLDSTOWN Station': ['inman park', 'reynoldstown'],
+  'KING MEMORIAL Station': ['king m', 'king memorial'],
+  'LAKEWOOD-FT MCPHERSON Station': ['lakewood', 'ft mcpherson'],
+  'LINDBERGH CENTER Station': ['lindbergh', 'lindbergh ctr'],
+  'NORTH AVE Station': ['north avenue'],
+  'PEACHTREE CENTER Station': ['peachtree ctr', 'peachtree center'],
+  'SEC DISTRICT Station': ['sec district', 'gwcc'],
+};
+
+// Words that make a route-less notice about heavy rail rather than a bus stop
+// or a building that happens to be named after a station.
+const RAIL_CUE_RE =
+  /\b(trains?|track(s|ing|way)?|platforms?|rail|lines?|[nsew]b|(north|south|east|west)[\s-]?bound|single[-\s]?track\w*|martaconnect)\b/i;
+const NOT_RAIL_RE =
+  /\b(elevator|escalator|restroom|parking|bus\s+routes?\s+\d+|routes?\s+\d+|streetcar)\b/i;
+
+// Which rail line(s) a notice with no informed route is about, from the line or
+// station names in its prose. Returns [] when it can't tell (or isn't rail).
+// "N/S" and "E/W" wording narrows shared stations; when every named station has
+// a line in common that is the answer, otherwise all of theirs.
+function inferRailLines(text, stations = RAIL_STATIONS) {
+  if (!text || !RAIL_CUE_RE.test(text) || NOT_RAIL_RE.test(text)) return [];
+  const named = [
+    ...text.matchAll(
+      /\b(red|gold|blue|green)(?=(?:\s*(?:&|and|\/)\s*(?:red|gold|blue|green))?\s+lines?\b)/gi,
+    ),
+  ].map((m) => m[1].toLowerCase());
+  if (named.length > 0) return [...new Set(named)].map((l) => l.toUpperCase()).sort();
+
+  const haystack = ` ${normalizeStationKey(text).replace(/[^a-z0-9]+/g, ' ')} `;
+  const northSouth = /\bn\s*\/\s*s\b|\b[ns]b\b|\b(north|south)[\s-]?bound\b/i.test(text);
+  const eastWest = /\be\s*\/\s*w\b|\b[ew]b\b|\b(east|west)[\s-]?bound\b/i.test(text);
+  let axis = null;
+  if (northSouth !== eastWest) axis = northSouth ? ['red', 'gold'] : ['blue', 'green'];
+
+  const sets = [];
+  for (const s of stations) {
+    const names = [s.name, ...(STATION_ALIASES[s.name] || [])];
+    const found = names.some((n) => {
+      const key = normalizeStationKey(n)
+        .replace(/[^a-z0-9]+/g, ' ')
+        .trim();
+      return haystack.includes(` ${key} `);
+    });
+    if (!found) continue;
+    const lines = axis ? s.lines.filter((l) => axis.includes(l)) : s.lines;
+    sets.push(lines.length ? lines : s.lines);
+  }
+  if (sets.length === 0)
+    return axis && /\blines?\b/i.test(text) ? axis.map((l) => l.toUpperCase()).sort() : [];
+  const shared = sets.reduce((acc, set) => acc.filter((l) => set.includes(l)));
+  const lines = shared.length ? shared : [...new Set(sets.flat())];
+  return lines.map((l) => l.toUpperCase()).sort();
+}
+
 module.exports = {
+  inferRailLines,
   extractAlertStations,
   extractMentionedStations,
   extractBetweenStations,

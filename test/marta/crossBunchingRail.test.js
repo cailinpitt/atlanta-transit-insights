@@ -55,15 +55,17 @@ test('isTrainAtTerminal flags trains in either end-zone, ignores mid-line', () =
 test('suppresses a terminal layover knot but keeps a mid-line cluster', () => {
   const len = 100_000;
   // RED + GOLD close together at the southern Airport turnback (distFt ~0) → layover.
-  const terminal = [at('t1', 'RED', 0), at('t2', 'GOLD', 400), at('t3', 'GOLD', 800)].map((t) => ({
-    ...t,
-    distFt: 150,
-    lengthFt: len,
-  }));
+  const terminal = [at('t1', 'RED', 0), at('t2', 'GOLD', 400), at('t3', 'GOLD', 800)].map(
+    (t, i) => ({
+      ...t,
+      distFt: 150 + i * 400,
+      lengthFt: len,
+    }),
+  );
   assert.equal(detectCrossLineBunches(terminal).length, 0);
 
   // Same cluster mid-line → still a real cluster.
-  const midline = terminal.map((t) => ({ ...t, distFt: 50_000 }));
+  const midline = terminal.map((t) => ({ ...t, distFt: t.distFt + 50_000 }));
   assert.equal(detectCrossLineBunches(midline).length, 1);
 
   // excludeTerminal:false restores the old whole-network behavior.

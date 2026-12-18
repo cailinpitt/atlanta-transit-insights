@@ -180,6 +180,21 @@ function activeTripsForRoute(index, route, direction, now = new Date()) {
   return hourlyLookup(index?.routes?.[route]?.[String(direction)]?.activeByHour, now);
 }
 
+// Scheduled active trips over the hour ENDING at `now`, for comparing against a
+// trailing observation window. activeByHour is sampled at :30, so interpolate
+// at the window's midpoint, and never exceed the current hour's value: at 6:07
+// the window is mostly 5 AM service, not the 6:30 peak.
+function activeOverTrailingHour(lookup, now) {
+  const current = lookup(now);
+  if (current == null) return null;
+  const mid = now.getTime() - 30 * 60 * 1000;
+  const offHalf = new Date(mid).getUTCMinutes() - 30;
+  const nearer = lookup(new Date(mid - offHalf * 60 * 1000)) || 0;
+  const other = lookup(new Date(mid - offHalf * 60 * 1000 + Math.sign(offHalf) * 3600 * 1000)) || 0;
+  const f = Math.abs(offHalf) / 60;
+  return Math.min(current, nearer * (1 - f) + other * f);
+}
+
 // Line-level aggregates across both directions — used by rail, where the feed's
 // N/S/E/W direction doesn't line up with GTFS direction_id, but headways are ~
 // symmetric. headway = median across the directions; active = sum across them.
@@ -244,6 +259,7 @@ module.exports = {
   headwayForRoute,
   tripMinutesForShape,
   activeTripsForRoute,
+  activeOverTrailingHour,
   headwayForLine,
   activeForLine,
   inServiceForLineAtHour,

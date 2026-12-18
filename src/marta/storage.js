@@ -19,6 +19,7 @@
 const Path = require('node:path');
 const Fs = require('fs-extra');
 const Database = require('better-sqlite3');
+const { unitKey, MERGE_GAP_MS } = require('./accessibility');
 
 // Trip-update/arrival snapshots roll off here. Position tables (bus/rail/
 // streetcar observations) keep a 14-day hot window, trimmed by
@@ -236,6 +237,11 @@ function getDb() {
       active INTEGER NOT NULL DEFAULT 1,
       clear_ticks INTEGER NOT NULL DEFAULT 0,
       clear_started_ts INTEGER
+    );
+    -- Later alert ids MARTA issued for an outage already on record.
+    CREATE TABLE IF NOT EXISTS accessibility_aliases (
+      alert_id TEXT PRIMARY KEY,
+      source_id TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_accessibility_active ON accessibility_outages(active);
     CREATE INDEX IF NOT EXISTS idx_accessibility_station ON accessibility_outages(station_slug);
@@ -503,6 +509,34 @@ function recordStreetcarObservations(vehicles, now = Date.now()) {
   }
 }
 
+// Which stored outage an alert id belongs to: the one it is already filed under,
+// else one for the same station + unit that is open or only just restored.
+function resolveOutageId(row, now) {
+  const db = getDb();
+  const id = String(row.sourceId);
+  const alias = db
+    .prepare('SELECT source_id AS sourceId FROM accessibility_aliases WHERE alert_id = ?')
+    .get(id);
+  if (alias) return alias.sourceId;
+  if (db.prepare('SELECT 1 FROM accessibility_outages WHERE source_id = ?').get(id)) return id;
+  const key = unitKey(row.unitLabel);
+  if (!row.stationSlug || !key) return id;
+  const match = db
+    .prepare(`
+      SELECT source_id AS sourceId, unit_label AS unitLabel FROM accessibility_outages
+      WHERE station_slug = ? AND unit_type = ? AND (active = 1 OR restored_ts >= ?)
+      ORDER BY active DESC, last_seen_ts DESC
+    `)
+    .all(row.stationSlug, row.unitType || 'other', now - MERGE_GAP_MS)
+    .find((c) => unitKey(c.unitLabel) === key);
+  if (!match) return id;
+  db.prepare('INSERT INTO accessibility_aliases (alert_id, source_id) VALUES (?, ?)').run(
+    id,
+    match.sourceId,
+  );
+  return match.sourceId;
+}
+
 function upsertAccessibilityOutages(rows, now = Date.now()) {
   if (!rows || rows.length === 0) return;
   const stmt = getDb().prepare(`
@@ -531,7 +565,7 @@ function upsertAccessibilityOutages(rows, now = Date.now()) {
     for (const row of items) {
       if (!row?.sourceId) continue;
       stmt.run(
-        String(row.sourceId),
+        resolveOutageId(row, now),
         String(row.agency || 'marta'),
         str(row.stationName),
         str(row.stationSlug),
@@ -568,7 +602,13 @@ function updateAccessibilityStation(sourceId, { stationName, stationSlug, lines 
 }
 
 function reconcileAccessibilityOutages(seenIds, now = Date.now()) {
-  const seen = new Set([...seenIds].map(String));
+  const aliases = new Map(
+    getDb()
+      .prepare('SELECT alert_id, source_id FROM accessibility_aliases')
+      .all()
+      .map((a) => [a.alert_id, a.source_id]),
+  );
+  const seen = new Set([...seenIds].map((id) => aliases.get(String(id)) ?? String(id)));
   const rows = getDb()
     .prepare(
       'SELECT source_id AS sourceId, clear_ticks AS clearTicks FROM accessibility_outages WHERE active = 1',
@@ -866,6 +906,9 @@ function rolloffOldObservations(now = Date.now()) {
   d.prepare('DELETE FROM accessibility_outages WHERE active = 0 AND restored_ts < ?').run(
     now - ACCESSIBILITY_RETENTION_MS,
   );
+  d.prepare(
+    'DELETE FROM accessibility_aliases WHERE source_id NOT IN (SELECT source_id FROM accessibility_outages)',
+  ).run();
 }
 
 // Close + reset the singleton (tests point MARTA_HISTORY_DB_PATH at a temp file
@@ -881,6 +924,7 @@ module.exports = {
   getDb,
   ROLLOFF_MS,
   ACCESSIBILITY_ROLLOFF_MS,
+  ACCESSIBILITY_RETENTION_MS,
   ACCESSIBILITY_CLEAR_TICKS,
   recordPostAttempt,
   recordFeedFetch,

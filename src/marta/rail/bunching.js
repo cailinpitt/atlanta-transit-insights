@@ -47,6 +47,25 @@ function isTrainAtTerminal(train) {
   return d <= zone || d >= len - zone;
 }
 
+// Two trains can't occupy the same few hundred feet of one track (a MARTA train
+// is 150-600 ft long), so two ids reporting from there are one train listed
+// twice by the feed. Keep the freshest report of each.
+const DUPLICATE_TRAIN_FT = 300;
+
+function collapseDuplicateTrains(trains) {
+  const kept = [];
+  for (const t of [...(trains || [])].sort((a, b) => (b.ts ?? 0) - (a.ts ?? 0))) {
+    const twin = kept.some(
+      (k) =>
+        k.line === t.line &&
+        k.direction === t.direction &&
+        Math.abs(k.distFt - t.distFt) < DUPLICATE_TRAIN_FT,
+    );
+    if (!twin) kept.push(t);
+  }
+  return kept;
+}
+
 // `trains` are latestTrainPositions() entries. Returns clusters best-first
 // (size desc, then tightest max-gap).
 function detectRailBunching(
@@ -54,7 +73,7 @@ function detectRailBunching(
   { thresholdFt = RAIL_BUNCH_THRESHOLD_FT, excludeTerminal = true } = {},
 ) {
   const byKey = new Map();
-  for (const t of trains || []) {
+  for (const t of collapseDuplicateTrains(trains)) {
     if (!Number.isFinite(t.distFt)) continue;
     // Drop terminal layovers up front (see isTrainAtTerminal) so a turnback
     // queue can't anchor a false bunch with an arriving train.
@@ -130,5 +149,7 @@ module.exports = {
   detectRailBunching,
   railBunchesFromObservations,
   isTrainAtTerminal,
+  collapseDuplicateTrains,
+  DUPLICATE_TRAIN_FT,
   RAIL_BUNCH_THRESHOLD_FT,
 };

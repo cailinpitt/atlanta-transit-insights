@@ -9,10 +9,10 @@ const {
   isAllClearText,
 } = require('../../src/marta/alert/chain');
 
-test('routesOverlap: normalized route match; empty lists are agency-wide', () => {
+test('routesOverlap: normalized route match; an empty list matches nothing', () => {
   assert.equal(routesOverlap(['Gold'], ['GOLD']), true);
   assert.equal(routesOverlap(['RED'], ['GOLD']), false);
-  assert.equal(routesOverlap([], []), true, 'two agency-wide notices overlap');
+  assert.equal(routesOverlap([], []), false, 'two route-less notices are not the same place');
   assert.equal(routesOverlap([], ['RED']), false, 'agency-wide does not absorb a line');
 });
 
@@ -62,4 +62,19 @@ test('isAllClearText: recognizes resumed/cleared/normal, not "continuing"', () =
   assert.equal(isAllClearText('Service has been resolved.'), true);
   assert.equal(isAllClearText('Update: delays continuing with Gold line service.'), false);
   assert.equal(isAllClearText(null, undefined), false);
+});
+
+test('alertsChainable: route-less notices chain only on the same wording', () => {
+  const at = (first_seen_ts, description) => ({
+    mode: 'general',
+    routes: [],
+    first_seen_ts,
+    description,
+  });
+  const prev = at(0, 'Buses are detouring around the parade.');
+  assert.equal(
+    alertsChainable(prev, at(60_000, 'Update: Buses are detouring around the parade.')),
+    true,
+  );
+  assert.equal(alertsChainable(prev, at(60_000, 'The fare gates are closed.')), false);
 });

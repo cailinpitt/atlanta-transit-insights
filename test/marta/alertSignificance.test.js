@@ -129,3 +129,16 @@ test('resolution reply references the original headline', () => {
   assert.match(text, /resolved/i);
   assert.match(text, /Red Line suspended/);
 });
+
+test('an elevator notice offering a shuttle never posts', () => {
+  const { isSignificantAlert: significant } = require('../../src/marta/alert/significance');
+  const alert = {
+    effect: 'ACCESSIBILITY_ISSUE',
+    header: 'Elevator outage',
+    description:
+      'Elevator 1 at Midtown is out of service. Use the white phone to request shuttle bus service.',
+    informedEntities: [{ routeType: 1, routeId: 'RED' }],
+  };
+  assert.equal(significant(alert), false);
+  assert.equal(significant({ ...alert, effect: null }), false);
+});

@@ -60,6 +60,10 @@ MARTA rail (Path A) reports true positions, so trains get the same treatment via
 
 The chosen cluster renders as a line map (`src/marta/map/railIncidents.js`) with each train marked at its snapped position. Rail uses the official MARTA line colors (RED, GOLD, BLUE, GREEN).
 
+Trains on the same line and direction within 300 ft of each other are one train
+the feed listed twice, so only the freshest report is kept, here and in
+cross-line bunching.
+
 ### Cooldowns and posting
 
 A successful post records the shape (bus) or line/direction (rail) on cooldown so we don't keep firing on the same incident, plus a daily cap (3 bus bunches/day) so a bad day doesn't drown the feed. Both the cap and the route/line cooldown carry a **strict-dominance override**: a candidate strictly worse than every prior post in the window (more vehicles, or same count + larger span for buses / tighter span for trains) bypasses the gate, so a 5-bus cluster at 3:30 isn't suppressed by a 3-bus cluster at 3:00. The lifecycle lives in `src/marta/shared/incidents.js`; bus post text is `src/marta/bus/bunchingPost.js`, rail is `src/marta/rail/post.js`.

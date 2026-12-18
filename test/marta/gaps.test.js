@@ -104,3 +104,9 @@ test('gaps sort by descending ratio', () => {
 test('ABSOLUTE_MIN_MIN constant is the 15-minute floor', () => {
   assert.equal(ABSOLUTE_MIN_MIN, 15);
 });
+
+test('a bus on another pattern of the route inside the gap fills it', () => {
+  const buses = [veh(20_000, 'a'), veh(50_000, 'b')];
+  assert.deepEqual(detectBusGaps(buses, { ...lookups(10), othersFor: () => [35_000] }), []);
+  assert.equal(detectBusGaps(buses, { ...lookups(10), othersFor: () => [60_000] }).length, 1);
+});

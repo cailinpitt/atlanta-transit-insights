@@ -25,22 +25,6 @@
 // CTA CANCELLATION_PATTERNS set.
 const CANCEL_RE = /\b(?:cancell?ed|cancellations?|will\s+not\s+operate|annull?ed|not\s+running)\b/i;
 
-// A clock time like "3:59 p.m." / "11:30am". Captures hour, minute, meridiem.
-const TIME_RE = /\b(\d{1,2}):(\d{2})\s*([ap])\.?\s*m\.?/i;
-
-// Origin station named in the cancelled-departure clause, e.g.
-// "...departure from Indian Creek is cancelled" → "Indian Creek". Run of words
-// after "from", stopping before the linking verb + cancellation keyword. The
-// linking-verb group is what halts the (lazy) name capture: MARTA writes both
-// "from Indian Creek IS cancelled" and "from Doraville WAS canceled", and
-// because this regex carries the /i flag, [A-Z] also matches lowercase — so
-// without an explicit verb stop the lazy run would happily swallow "was" into
-// the origin ("Doraville was"). Enumerate the verbs MARTA actually uses so the
-// capture ends at the station name while still allowing a leading article
-// ("from the Airport cancelled" → "the Airport"). Optional overall.
-const ORIGIN_RE =
-  /\bfrom\s+([A-Z][\w.'-]*(?:\s+[A-Z][\w.'-]*)*?)\s+(?:(?:is|was|were|are|has\s+been|have\s+been|had\s+been|will\s+(?:not\s+)?be)\s+)?(?:cancel|will\s+not\s+operate|annull?ed)/i;
-
 // Collapse the dots in "a.m."/"p.m." so they don't masquerade as sentence
 // terminators when we split on periods ("the 3:59 p.m. Blue line departure"
 // must NOT break after "p."). TIME_RE matches the dotless form too.
@@ -109,7 +93,9 @@ function parseClock(h, m, mer) {
 // reimplementation of the startOfDayET pattern in src/marta/shared/incidents.js
 // (kept inline so this module carries no storage/DB dependency).
 function etMidnightMs(ts) {
-  const d = new Date(ts);
+  // Whole seconds: the formatter drops milliseconds, so keeping them would leak
+  // the anchor's into the offset and make reposts of one departure differ.
+  const d = new Date(ts - (ts % 1000));
   const parts = new Intl.DateTimeFormat('en-US', {
     timeZone: 'America/New_York',
     year: 'numeric',
@@ -118,7 +104,7 @@ function etMidnightMs(ts) {
     hour: '2-digit',
     minute: '2-digit',
     second: '2-digit',
-    hour12: false,
+    hourCycle: 'h23',
   }).formatToParts(d);
   const get = (t) => Number(parts.find((p) => p.type === t).value);
   const asUtc = Date.UTC(
@@ -133,36 +119,102 @@ function etMidnightMs(ts) {
   return Date.UTC(get('year'), get('month') - 1, get('day')) + offsetMs;
 }
 
-// Classify a rail alert's text as a single-departure cancellation, or null.
+const HALF_DAY_MS = 12 * 60 * 60 * 1000;
+
+// Every departure time a cancellation sentence names, in order. A meridiem is
+// optional only when the sentence plainly talks about a departure or trip.
+function departureTimes(sentence, anchorTs) {
+  const aboutTrips = /\b(departures?|trips?)\b/i.test(sentence);
+  const midnight = etMidnightMs(anchorTs);
+  const out = [];
+  const re =
+    /\b(\d{1,2}):\s?(\d{2})(?!\d)(?:\s*([ap])\.?\s*m\b\.?)?|\bthe\s+(\d{1,2})\s*([ap])m\b/gi;
+  for (const m of sentence.matchAll(re)) {
+    const hour = m[1] ?? m[4];
+    const min = m[2] ?? '00';
+    let mer = m[3] ?? m[5];
+    let h24 = null;
+    if (!mer) {
+      if (!aboutTrips) continue;
+      if (Number(hour) > 12) h24 = Number(hour);
+      else {
+        // No meridiem: whichever reading is nearer the alert.
+        const am = parseClock(hour, min, 'a');
+        const pm = parseClock(hour, min, 'p');
+        if (!am || !pm) continue;
+        const near = (c) => Math.abs(midnight + c.secOfDay * 1000 - anchorTs);
+        mer = near(am) <= near(pm) ? 'a' : 'p';
+      }
+    }
+    if (h24 != null) {
+      if (h24 > 23) continue;
+      mer = h24 >= 12 ? 'p' : 'a';
+    }
+    const clock = parseClock(h24 == null ? hour : ((h24 + 11) % 12) + 1, min, mer);
+    if (!clock) continue;
+    let scheduledDepMs = midnight + clock.secOfDay * 1000;
+    // A just-after-midnight departure announced late the evening before.
+    if (anchorTs - scheduledDepMs > HALF_DAY_MS) scheduledDepMs += 2 * HALF_DAY_MS;
+    out.push({ index: m.index, depLabel: clock.depLabel, scheduledDepMs });
+  }
+  return out;
+}
+
+const FROM_RE = /\b[Ff]rom\s+(?:the\s+)?([A-Z][\w.'-]*(?:\s+[A-Z][\w.'-]*)*)/g;
+const LINE_RE = /\b(red|gold|blue|green)\s+line\b/gi;
+
+// Classify a rail alert's text as cancelling specific departures, or null.
 // Returns the TIME-INDEPENDENT descriptor; the caller derives upcoming/cancelled
 // state from `now` vs scheduledDepMs.
-//   { line, scheduledDepMs, depLabel, origin, title }
+//   { line, scheduledDepMs, depLabel, origin, title, departures }
+// The top-level fields describe the first departure; `departures` lists all.
 //
 // The caller is responsible for ensuring the alert is rail-scoped (the website
 // only models rail cancellations this way); we focus on the prose.
 function classifyRailCancellation({ headline, description, line, anchorTs = Date.now() } = {}) {
-  const text = [headline, description].filter(Boolean).join(' \n ');
-  if (!text) return null;
+  const departures = [];
+  // The headline repeats the description at most, so read them separately.
+  for (const text of [description, headline]) {
+    for (const sentence of sentences(text || '')) {
+      if (!CANCEL_RE.test(sentence)) continue;
+      const times = departureTimes(sentence, anchorTs);
+      const origins = [...sentence.matchAll(FROM_RE)];
+      const lines = [...sentence.matchAll(LINE_RE)];
+      for (const t of times) {
+        // "6:12 a.m. & 6:20 a.m. from Candler Park": the next "from" covers both.
+        const from =
+          origins.find((o) => o.index > t.index) ?? (times.length === 1 ? origins[0] : null);
+        // The line named between this time and its origin is this train's.
+        const named = lines.find(
+          (l) =>
+            l.index > t.index && l.index < (from && from.index > t.index ? from.index : Infinity),
+        );
+        const lineLabel = titleCaseLine(named?.[1] ?? line);
+        const origin = from ? normalizeOrigin(from[1].replace(/\.$/, '')) : null;
+        const dup = departures.some(
+          (d) => d.scheduledDepMs === t.scheduledDepMs && d.origin === origin,
+        );
+        if (dup) continue;
+        departures.push({
+          line: lineLabel || null,
+          scheduledDepMs: t.scheduledDepMs,
+          depLabel: t.depLabel,
+          origin,
+        });
+      }
+    }
+    if (departures.length > 0) break;
+  }
+  if (departures.length === 0) return null;
 
-  // Find the sentence that names a specific cancelled departure: it must carry
-  // BOTH cancellation language and a clock time.
-  const sentence = sentences(text).find((s) => CANCEL_RE.test(s) && TIME_RE.test(s));
-  if (!sentence) return null;
-
-  const timeMatch = TIME_RE.exec(sentence);
-  const clock = timeMatch && parseClock(timeMatch[1], timeMatch[2], timeMatch[3]);
-  if (!clock) return null;
-
-  const scheduledDepMs = etMidnightMs(anchorTs) + clock.secOfDay * 1000;
-  const originMatch = ORIGIN_RE.exec(sentence);
-  const origin = originMatch ? normalizeOrigin(originMatch[1]) : null;
-
-  const lineLabel = titleCaseLine(line);
-  const linePart = lineLabel ? `${lineLabel} Line ` : '';
-  const fromPart = origin ? ` from ${origin}` : '';
-  const title = `${clock.depLabel} ${linePart}departure${fromPart} cancelled`;
-
-  return { line: lineLabel || null, scheduledDepMs, depLabel: clock.depLabel, origin, title };
+  const [first] = departures;
+  const linePart = first.line ? `${first.line} Line ` : '';
+  const fromPart = first.origin ? ` from ${first.origin}` : '';
+  const title =
+    departures.length === 1
+      ? `${first.depLabel} ${linePart}departure${fromPart} cancelled`
+      : `${departures.length} departures cancelled: ${departures.map((d) => d.depLabel).join(', ')}`;
+  return { ...first, title, departures };
 }
 
 module.exports = { classifyRailCancellation };

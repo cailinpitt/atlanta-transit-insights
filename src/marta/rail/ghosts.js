@@ -5,7 +5,12 @@
 // scheduled active trips (both directions). No projection needed — this is a
 // head-count over snapshots.
 const { detectBusGhosts } = require('../bus/ghosts');
-const { loadScheduleIndex, activeForLine, headwayForLine } = require('../bus/schedule');
+const {
+  loadScheduleIndex,
+  activeForLine,
+  activeOverTrailingHour,
+  headwayForLine,
+} = require('../bus/schedule');
 
 // `observations` are rail_observations rows { ts, train_id, line }. Returns the
 // same event shape as bus ghosts, with `route` = line and direction collapsed.
@@ -23,7 +28,7 @@ function railGhostsFromObservations(observations, { index, lines, onDrop, now = 
   return detectBusGhosts({
     routes: lines || [...byLine.keys()],
     getObservations: (line) => byLine.get(line) || [],
-    expectedActive: (line) => activeForLine(idx, line, nowDate),
+    expectedActive: (line) => activeOverTrailingHour((at) => activeForLine(idx, line, at), nowDate),
     expectedHeadway: (line) => headwayForLine(idx, line, nowDate),
     onDrop,
   });

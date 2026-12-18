@@ -182,3 +182,67 @@ test('export reports accessibility archive launch date before retention cutoff',
   const payload = buildAccessibilityPayload({ now: Date.parse('2026-06-24T12:00:00Z') });
   assert.equal(payload.data_start_ts, Date.parse('2026-06-23T12:00:00Z'));
 });
+
+test('restored outages outlive the 180-day export window, then roll off', () => {
+  const day = 24 * 60 * 60 * 1000;
+  const start = Date.parse('2027-01-01T12:00:00Z');
+  const sourceId = 'Alert:MARTA:alert-retention';
+  upsertAccessibilityOutages(
+    [{ sourceId, unitType: 'elevator', unitLabel: '9', firstSeenTs: start }],
+    start,
+  );
+  for (let i = 1; i <= ACCESSIBILITY_CLEAR_TICKS; i++) {
+    reconcileAccessibilityOutages([], start + i * 60_000);
+  }
+  const stored = () => getAccessibilityOutages(0).some((o) => o.sourceId === sourceId);
+  storage.rolloffOldObservations(start + 300 * day);
+  assert.equal(stored(), true);
+  const published = buildAccessibilityPayload({ now: start + 300 * day }).outages;
+  assert.equal(
+    published.some((o) => o.id.endsWith(sourceId)),
+    false,
+  );
+  storage.rolloffOldObservations(start + 401 * day);
+  assert.equal(stored(), false);
+});
+
+test('a re-issued alert id continues the same station + unit outage', () => {
+  const t = Date.parse('2027-03-01T11:00:00Z');
+  const row = (id, unitLabel) => ({
+    sourceId: id,
+    stationSlug: 'avondale-station',
+    unitType: 'elevator',
+    unitLabel,
+    firstSeenTs: t,
+  });
+  const find = (id) => getAccessibilityOutages(0).find((o) => o.sourceId === id);
+  upsertAccessibilityOutages([row('a1', '1 (Westbound Platform to concourse)')], t);
+  for (let i = 1; i <= ACCESSIBILITY_CLEAR_TICKS; i++) {
+    reconcileAccessibilityOutages([], t + i * 60_000);
+  }
+  assert.equal(find('a1').active, false);
+
+  const next = t + 10 * 60_000;
+  upsertAccessibilityOutages(
+    [
+      row('a2', '1 (WB platform to concourse) out of service'),
+      row('b1', '1 (Eastbound Platform to concourse)'),
+    ],
+    next,
+  );
+  reconcileAccessibilityOutages(['a2', 'b1'], next);
+  assert.equal(find('a1').active, true);
+  assert.equal(find('a1').firstSeenTs, t);
+  assert.equal(find('a2'), undefined);
+  assert.equal(find('b1').active, true);
+});
+
+test('a back-in-service notice is not an outage', () => {
+  const alert = {
+    id: 'x',
+    effect: 'ACCESSIBILITY_ISSUE',
+    header: 'Inman Park Station',
+    description: 'Inman Park, Elevator 1 (North Entrance to Concourse) is back in service.',
+  };
+  assert.deepEqual(toOutageRows([alert]), []);
+});

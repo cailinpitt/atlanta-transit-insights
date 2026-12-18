@@ -72,6 +72,13 @@ elevator/ADA/construction spam trains followers to ignore the feed.
   `routeId`. Rail wins when an alert spans modes. This `mode` is the agency/mode
   field the website export will key on.
 
+- **Elevator / escalator / restroom notices never post**, even when they offer
+  a "shuttle" (the Mobility van), unless the text also mentions trains or track.
+  `export-web.js` drops already-stored ones.
+- **Route-less rail notices** get their line(s) from the line or station names in
+  the prose (`inferRailLines` in `alert/stations.js`), both at ingest and, for
+  stored `general` rows, at export.
+
 ## Display name — `src/marta/alert/displayName.js`
 
 MARTA's own `alertHeaderText` is generic (*"Rail Service Alert for Green Line"*,
@@ -284,6 +291,14 @@ Two consumers:
 The website (`atlanta-transit-alerts`) renders the `status` block as a
 cancellation pill + structured title instead of an ongoing/resolved pill and
 duration timer (`src/lib/cancellation.js`).
+
+A notice naming several departures adds `status.departures`
+(`{ scheduled_departure_ts, origin, line }` each); the top-level fields are the
+first. A repost whose departures were all announced earlier is folded into that
+incident's `official_alerts[]`.
+
+Route-less notices chain only when their wording matches (a repost or
+"Update:"); two empty route lists are not an overlap.
 
 ### Detour status
 

@@ -104,6 +104,14 @@ no pair to compare.
 - Cron: `rail-pulse`, every 2 min (even minutes, offset from the official-alerts
   job) in `cron/marta-crontab.txt`.
 
+**Timetabled stretches only.** A bin is cold only if at least two trips were
+scheduled past it (in that direction) within the cold window, per
+`src/marta/rail/serviceSchedule.js` and the `rail` table in the schedule index.
+Short-turned tails (Red at Lindbergh Center and Green at Vine City on weeknights)
+and stretches the first trips of the day haven't reached are not "no trains". An
+open pulse whose stretch stops being scheduled is left open, not reported as
+running again. An index without `rail` skips the check and logs a warning.
+
 ## Website surfacing
 
 Unlike a lone gap/bunch/ghost (which only reaches the site folded into a roundup

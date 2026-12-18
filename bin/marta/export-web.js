@@ -18,6 +18,8 @@ const { classifyRailCancellation } = require('../../src/marta/alert/cancellation
 const { ensureSchema: ensureAlertSchema } = require('../../src/marta/alert/store');
 const { buildAlertDisplayName, alertNature } = require('../../src/marta/alert/displayName');
 const { alertsChainable } = require('../../src/marta/alert/chain');
+const { inferRailLines, extractAlertStations } = require('../../src/marta/alert/stations');
+const { isAccessibilityNotice } = require('../../src/marta/alert/significance');
 
 const DB_PATH =
   process.env.MARTA_HISTORY_DB_PATH || Path.join(__dirname, '..', '..', 'state', 'marta.sqlite');
@@ -443,7 +445,49 @@ function cancellationStatus(alert, now) {
     origin: c.origin ?? null,
     line: c.line ?? null,
     title: c.title,
+    // Present only when one notice cancels several trains; the fields above are
+    // the first of them.
+    ...(c.departures.length > 1
+      ? {
+          departures: c.departures.map((d) => ({
+            scheduled_departure_ts: d.scheduledDepMs,
+            origin: d.origin,
+            line: d.line,
+          })),
+        }
+      : {}),
   };
+}
+
+// MARTA re-posts a cancellation under a new alert id. Fold a notice whose every
+// departure an earlier one already announced into that incident, so a train is
+// cancelled (and counted) once.
+function mergeRepostedCancellations(incidents) {
+  const keys = (inc) =>
+    (inc.status.departures ?? [inc.status]).map(
+      (d) => `${d.line}|${d.scheduled_departure_ts}|${d.origin}`,
+    );
+  const owner = new Map();
+  const out = [];
+  const byOnset = [...incidents].sort(
+    (a, b) => (a.lifecycle.first_seen_ts ?? 0) - (b.lifecycle.first_seen_ts ?? 0),
+  );
+  for (const inc of byOnset) {
+    if (inc.status?.type !== 'cancellation') {
+      out.push(inc);
+      continue;
+    }
+    const mine = keys(inc);
+    const original = owner.get(mine[0]);
+    if (original && mine.every((k) => owner.get(k) === original)) {
+      original.official_alerts ??= [original.official_alert];
+      original.official_alerts.push(inc.official_alert);
+      continue;
+    }
+    for (const k of mine) owner.set(k, inc);
+    out.push(inc);
+  }
+  return out;
 }
 
 // True when a set of detection records includes a headway gap — a felt delay.
@@ -667,13 +711,42 @@ function readAlerts(db) {
         .all()
     : [];
   const versions = rowsByAlertId(versionRows);
-  return rows.map((row) => ({
+  return (
+    rows
+      // Elevator / restroom notices that got past the ingest gate before it was
+      // tightened: they belong in accessibility.json, not the incident feed.
+      .filter((row) => !isAccessibilityNotice({ ...row, header: row.headline }))
+      .map((row) =>
+        withInferredLines({
+          ...row,
+          routes: parseRoutes(row.routes),
+          post_url: atUriToUrl(row.post_uri),
+          resolved_reply_url: atUriToUrl(row.resolved_reply_uri),
+          versions: versions.get(row.alert_id) || [],
+        }),
+      )
+  );
+}
+
+// Rows stored with no line (MARTA often files station rail alerts that way) get
+// their line(s) and stations from the prose, so history needs no rewrite.
+function withInferredLines(row) {
+  if (row.routes.length > 0 || row.mode !== 'general') return row;
+  const lines = inferRailLines([row.headline, row.description].filter(Boolean).join(' '));
+  if (lines.length === 0) return row;
+  const found = extractAlertStations({
+    headline: row.headline,
+    description: row.description,
+    lines,
+  });
+  return {
     ...row,
-    routes: parseRoutes(row.routes),
-    post_url: atUriToUrl(row.post_uri),
-    resolved_reply_url: atUriToUrl(row.resolved_reply_uri),
-    versions: versions.get(row.alert_id) || [],
-  }));
+    mode: 'rail',
+    routes: lines,
+    affected_from_station: row.affected_from_station ?? found.affectedFromStation,
+    affected_to_station: row.affected_to_station ?? found.affectedToStation,
+    mentioned_stations: row.mentioned_stations ?? JSON.stringify(found.mentionedStations),
+  };
 }
 
 function readDetections(db) {
@@ -1011,6 +1084,7 @@ function chainKey(inc) {
     routes: inc.official_alert.routes,
     first_seen_ts: inc.lifecycle.first_seen_ts,
     resolved_ts: inc.lifecycle.resolved_ts ?? null,
+    description: inc.official_alert.description,
     last_seen_ts: inc._last_seen_ts ?? null,
   };
 }
@@ -1149,7 +1223,7 @@ function buildIncidents(alerts, detections, roundups = [], disruptions = [], now
   );
   // Collapse MARTA's churned official-alert entities (delay → "Update: cleared"
   // → "all clear", each a fresh alert_id) into ONE incident with official_alerts[].
-  return consolidateAlertChains(incidents);
+  return consolidateAlertChains(mergeRepostedCancellations(incidents));
 }
 
 // --- Sharded web export (alerts-recent.json + monthly + per-line + index) ---

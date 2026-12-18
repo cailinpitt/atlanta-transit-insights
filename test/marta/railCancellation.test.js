@@ -143,3 +143,51 @@ test('a delay aside with its own time does not steal the cancellation sentence',
 test('returns null for empty text', () => {
   assert.equal(classifyRailCancellation({ headline: '', description: '', line: 'blue' }), null);
 });
+
+test('a notice naming several departures lists each one', () => {
+  const anchorTs = Date.parse('2026-12-01T05:30:00-05:00') + 321;
+  const c = classifyRailCancellation({
+    description:
+      'Due to staffing shortage, the following departures are canceled: 6:10 a.m. and 6:30 a.m. from Indian Creek, and 6:15 a.m. from Bankhead.',
+    line: 'blue',
+    anchorTs,
+  });
+  assert.deepEqual(
+    c.departures.map((d) => [d.depLabel, d.origin]),
+    [
+      ['6:10 AM', 'Indian Creek'],
+      ['6:30 AM', 'Indian Creek'],
+      ['6:15 AM', 'Bankhead'],
+    ],
+  );
+  assert.equal(c.scheduledDepMs, Date.parse('2026-12-01T06:10:00-05:00'));
+});
+
+test('departure times carry no anchor milliseconds, so reposts match', () => {
+  const text = { description: 'The 3:55 p.m. departure from the Airport is cancelled.' };
+  const day = Date.parse('2026-12-01T15:00:00-05:00');
+  const a = classifyRailCancellation({ ...text, line: 'red', anchorTs: day + 553 });
+  const b = classifyRailCancellation({ ...text, line: 'red', anchorTs: day + 60_213 });
+  assert.equal(a.scheduledDepMs, b.scheduledDepMs);
+});
+
+test('24-hour and meridiem-less departure times are read', () => {
+  const anchorTs = Date.parse('2026-12-01T14:00:00-05:00');
+  const two = classifyRailCancellation({
+    description:
+      'The 15:00 NB gold line departure and the 15:20 NB red line departure from the Airport was cancelled.',
+    anchorTs,
+  });
+  assert.deepEqual(
+    two.departures.map((d) => [d.depLabel, d.line]),
+    [
+      ['3:00 PM', 'Gold'],
+      ['3:20 PM', 'Red'],
+    ],
+  );
+  const bare = classifyRailCancellation({
+    description: 'The 2:31 Gold line departure from Doraville is cancelled.',
+    anchorTs,
+  });
+  assert.equal(bare.depLabel, '2:31 PM');
+});

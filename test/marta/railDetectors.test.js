@@ -126,8 +126,8 @@ const MON_11 = new Date('2026-06-15T15:00:00Z'); // Monday 11:00 ET
 const railIndex = {
   routes: {
     RED: {
-      0: { headways: { weekday: { 11: 6 } }, activeByHour: { weekday: { 11: 8 } } },
-      1: { headways: { weekday: { 11: 6 } }, activeByHour: { weekday: { 11: 8 } } },
+      0: { headways: { weekday: { 11: 6 } }, activeByHour: { weekday: { 10: 8, 11: 8 } } },
+      1: { headways: { weekday: { 11: 6 } }, activeByHour: { weekday: { 10: 8, 11: 8 } } },
     },
   },
 };
@@ -188,4 +188,23 @@ test('latestTrainPositions keeps the freshest fix per train and drops stale ones
   assert.equal(out.length, 1, 'b is stale (>3 min), a deduped to its latest');
   assert.equal(out[0].trainId, 'a');
   assert.ok(Math.abs(out[0].distFt - 3000) < 50, 'used the fresher vertex-5 fix');
+});
+
+test('ramping service is judged against the hour the window covers', () => {
+  // 11:07 window is mostly 10 o'clock service (4 + 4), not the 8 + 8 of 11:30.
+  const index = {
+    routes: {
+      RED: {
+        0: { headways: { weekday: { 11: 6 } }, activeByHour: { weekday: { 10: 4, 11: 8 } } },
+        1: { headways: { weekday: { 11: 6 } }, activeByHour: { weekday: { 10: 4, 11: 8 } } },
+      },
+    },
+  };
+  const now = MON_11.getTime() + 7 * 60_000;
+  const obs = railObs([8, 8, 9, 9, 9, 10], { startTs: now - 55 * 60_000 });
+  assert.deepEqual(railGhostsFromObservations(obs, { index, now }), []);
+});
+
+test('two ids reporting from one spot are one train, not a bunch', () => {
+  assert.deepEqual(detectRailBunching([train(10_000, 'a'), train(10_000, 'b')]), []);
 });

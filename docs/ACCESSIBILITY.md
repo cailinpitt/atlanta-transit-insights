@@ -41,12 +41,18 @@ Rows live in `accessibility_outages` in the shared MARTA SQLite database
 initialized by `src/marta/storage.js`.
 
 `upsertAccessibilityOutages(rows, now)` creates or refreshes active rows keyed by
-the upstream alert id. `reconcileAccessibilityOutages(seenIds, now)` marks active
+the upstream alert id. MARTA re-issues a continuing outage under a new id
+(nightly, for renovations), so a new id whose station + unit match a record that
+is open, or was restored within two hours, is filed under that record
+(`accessibility_aliases`). "Back in service" notices are not outages and are
+skipped. `reconcileAccessibilityOutages(seenIds, now)` marks active
 rows restored after `ACCESSIBILITY_CLEAR_TICKS` consecutive missing feed ticks,
 backdating `restored_ts` to the first missing tick. A reappearing source id
 reopens the same row and clears `restored_ts`.
 
-Retention is 180 days for restored outages. Active outages are never rolled off.
+Restored outages are kept 400 days (`ACCESSIBILITY_RETENTION_MS`); the public
+export still publishes only the last 180 (`ACCESSIBILITY_ROLLOFF_MS`). Active
+outages are never rolled off.
 The public archive starts on June 23, 2026; until retention catches up, exports
 report that launch date rather than a synthetic 180-day lookback date.
 

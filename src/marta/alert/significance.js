@@ -19,6 +19,7 @@ const { graphemeLength } = require('../../shared/post');
 const { isStreetcarRoute } = require('../routeKeys');
 const { LINES: RAIL_LINES } = require('../rail/api');
 const { buildAlertDisplayName } = require('./displayName');
+const { inferRailLines } = require('./stations');
 
 const EMOJI_WARN = '⚠️';
 // GTFS route_type: 0 tram/streetcar, 1 subway/metro (MARTA heavy rail), 3 bus.
@@ -105,6 +106,18 @@ function entityMode(e) {
   return null;
 }
 
+// An elevator / escalator / restroom notice. These routinely offer a "shuttle"
+// (the Mobility van), which must not read as a train shuttle, so unless the text
+// also talks about trains or track they never post.
+function isAccessibilityNotice(alert) {
+  if (alert?.effect === 'ACCESSIBILITY_ISSUE') return true;
+  const text = alertText(alert);
+  return (
+    /\b(elevator|escalator|restroom)s?\b/i.test(text) &&
+    !/\b(trains?|track(s|ing|way)?|single[-\s]?track\w*)\b/i.test(text)
+  );
+}
+
 // Affected routes/lines + the alert's dominant mode + whether it's an agency-wide
 // notice. `routes` is the de-duped informed routeId list (empty for agency-wide).
 // `mode` is rail > streetcar > bus > general when an alert spans modes (rail
@@ -129,6 +142,12 @@ function alertRelevance(alert) {
         ? 'bus'
         : 'general';
   const agencyWide = !sawAny && sawAgency;
+  // MARTA often files a station's rail alert with no route at all; recover the
+  // line(s) from the prose so it isn't a route-less "general" notice.
+  if (routes.length === 0 && modes.size === 0 && !isAccessibilityNotice(alert)) {
+    const lines = inferRailLines(alertText(alert));
+    if (lines.length > 0) return { routes: lines, mode: 'rail', agencyWide: false, relevant: true };
+  }
   // Single-agency feed: any scoped entity, or an agency-wide notice, is relevant.
   return { routes, mode, agencyWide, relevant: sawAny || agencyWide };
 }
@@ -146,6 +165,7 @@ function alertRelevance(alert) {
 //     MINOR-wins veto), since that feed isn't curated the same way.
 function isSignificantAlert(alert) {
   if (!alertRelevance(alert).relevant) return false;
+  if (isAccessibilityNotice(alert)) return false;
   if (alert.effect && STRONG_EFFECTS.has(alert.effect)) return true;
   const text = alertText(alert).toLowerCase();
   if (!text) return false;
@@ -217,6 +237,7 @@ function buildResolutionText(header) {
 // at the incident's archive page.
 module.exports = {
   isSignificantAlert,
+  isAccessibilityNotice,
   alertRelevance,
   entityMode,
   alertDisplayName,

@@ -38,6 +38,7 @@ const {
   FEED_GAP_LOOKBACK_MS,
   DEFAULT_LOOKBACK_MS,
 } = require('../../../src/marta/rail/pulse');
+const { railTripsAround, isPointExpected } = require('../../../src/marta/rail/serviceSchedule');
 const storage = require('../../../src/marta/storage');
 const incidents = require('../../../src/marta/shared/incidents');
 const { acquireCooldown, clearCooldown } = require('../../../src/marta/shared/state');
@@ -489,6 +490,35 @@ async function postClearReply(ctx, line, direction, prior) {
   );
 }
 
+// Is any part of [loFt, hiFt] timetabled to have trains right now? True when the
+// schedule table is unavailable, so behaviour falls back to headway-only.
+function isStretchExpected(trips, { direction, loFt, hiFt, now, windowMs }) {
+  if (!trips) return true;
+  const STEPS = 8;
+  for (let i = 0; i <= STEPS; i++) {
+    const distFt = loFt + ((hiFt - loFt) * i) / STEPS;
+    const dir = direction === 'all' ? null : direction;
+    if (isPointExpected(trips, { direction: dir, distFt, now, windowMs })) return true;
+  }
+  return false;
+}
+
+// Advance the clear counter for an open pulse, unless its stretch has stopped
+// being scheduled: no trains are due there, so "no candidate" is not evidence
+// that service came back. Leave the state for when trips resume.
+async function advanceClear(ctx, line, row, windowMs) {
+  const scheduled =
+    row.run_lo_ft == null ||
+    isStretchExpected(ctx.trips.get(line), {
+      direction: row.direction,
+      loFt: row.run_lo_ft,
+      hiFt: row.run_hi_ft,
+      now: ctx.now,
+      windowMs,
+    });
+  if (scheduled) await handleClear(ctx, line, row.direction);
+}
+
 // Whole line dark while the schedule says it should be running — synthesize a
 // full-line candidate so a system shutdown still gets flagged.
 async function maybeSyntheticFullLineCandidate(ctx, line) {
@@ -523,6 +553,14 @@ async function maybeSyntheticFullLineCandidate(ctx, line) {
   const geom = lineGeom.get(line);
   const onLine = stationsAlongLine(stations, line, geom);
   if (onLine.length < 2) return;
+  const scheduled = isStretchExpected(ctx.trips.get(line), {
+    direction: 'all',
+    loFt: 0,
+    hiFt: geom.lengthFt,
+    now,
+    windowMs: requiredSilenceMs,
+  });
+  if (!scheduled) return;
   console.log(
     `pulse: ${lineTitle(line)} silent ≥${Math.round(requiredSilenceMs / 60000)} min but ${expected} trips expected — synthesizing full-line candidate`,
   );
@@ -604,7 +642,16 @@ async function main() {
     if (!agent) agent = await loginAlerts();
     return agent;
   };
-  const ctx = { lineGeom, termini, idx, allRows, agentGetter, now };
+  const trips = new Map(
+    ALL_LINES.map((line) => [
+      line,
+      railTripsAround({ index: idx, line, geom: lineGeom.get(line), ts: now }),
+    ]),
+  );
+  if ([...trips.values()].every((t) => t == null)) {
+    console.warn('rail-pulse: schedule index has no rail trips — re-run build-schedule-index.js');
+  }
+  const ctx = { lineGeom, termini, idx, allRows, agentGetter, now, trips };
 
   for (const line of ALL_LINES) {
     const geom = lineGeom.get(line);
@@ -663,6 +710,10 @@ async function main() {
           longLookbackPositions: toObs(longRecent),
           pinnedRanges,
           expectedDispatchesInWindow,
+          isExpected: trips.get(line)
+            ? (direction, distFt, windowMs) =>
+                isPointExpected(trips.get(line), { direction, distFt, now, windowMs })
+            : null,
         },
       });
     } catch (e) {
@@ -679,7 +730,7 @@ async function main() {
         recent.length > 0
       ) {
         const open = storage.listPulseStateForLine(line).filter((r) => r.active_post_uri != null);
-        for (const row of open) await handleClear(ctx, line, row.direction);
+        for (const row of open) await advanceClear(ctx, line, row, lineLookbackMs);
         if (open.length > 0) {
           console.log(
             `rail-pulse: ${lineTitle(line)} — detector skipped (${detection.skipped}) but advancing clear-ticks for ${open.length} open pulse(s)`,
@@ -696,7 +747,7 @@ async function main() {
     const candidates = detection.candidates;
     if (candidates.length === 0) {
       for (const row of storage.listPulseStateForLine(line))
-        await handleClear(ctx, line, row.direction);
+        await advanceClear(ctx, line, row, lineLookbackMs);
       continue;
     }
 
@@ -738,7 +789,7 @@ async function main() {
     }
 
     for (const row of storage.listPulseStateForLine(line)) {
-      if (!seenDirs.has(row.direction)) await handleClear(ctx, line, row.direction);
+      if (!seenDirs.has(row.direction)) await advanceClear(ctx, line, row, lineLookbackMs);
     }
   }
 

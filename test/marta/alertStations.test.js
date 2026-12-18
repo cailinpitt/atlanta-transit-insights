@@ -127,3 +127,14 @@ test('the store persists station fields and the web export surfaces them in scop
   assert.equal(scope.to_station, 'ASHBY Station');
   assert.deepEqual([...scope.mentioned_stations].sort(), ['ASHBY Station', 'BANKHEAD Station']);
 });
+
+test('infers the line of a station notice filed with no route', () => {
+  const { inferRailLines } = require('../../src/marta/alert/stations');
+  const lines = (text) => inferRailLines(text).join();
+  assert.equal(lines('Single tracking at Brookhaven; SB platform closed.'), 'GOLD');
+  assert.equal(lines('All trains will board on the NB platform at Arts Center.'), 'GOLD,RED');
+  assert.equal(lines('Single tracking at King M & GA State; WB platform closed.'), 'BLUE,GREEN');
+  assert.equal(lines('Delays continuing on the Green line.'), 'GREEN');
+  assert.equal(lines('Route 78 will not serve the Five Points platform.'), '');
+  assert.equal(lines('The parking deck at Dunwoody is closed.'), '');
+});

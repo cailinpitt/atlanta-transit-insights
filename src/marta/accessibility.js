@@ -111,6 +111,32 @@ function parseStationAndUnit(text, stations = RAIL_STATIONS) {
   };
 }
 
+// MARTA re-issues a continuing outage under a new alert id (nightly for
+// renovations). A record for the same station and unit that was still open, or
+// restored this recently, is the same outage.
+const MERGE_GAP_MS = 2 * 60 * 60 * 1000;
+
+// Comparable form of a unit label. The parenthetical location stays: Avondale's
+// westbound and eastbound "Elevator 1" are different elevators.
+function unitKey(label) {
+  const key = String(label || '')
+    .toLowerCase()
+    .replace(/\bwestbound\b/g, 'wb')
+    .replace(/\beastbound\b/g, 'eb')
+    .replace(/\bnorthbound\b/g, 'nb')
+    .replace(/\bsouthbound\b/g, 'sb')
+    .replace(/(\bremains\b\s*)?(\bis\b\s*)?(\bout of service|\bback in service)\b.*$/, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+  return key || null;
+}
+
+// "… is back in service" announces the end of an outage; it isn't one.
+function isRestorationNotice(alert) {
+  const text = textForAlert(alert);
+  return /\bback in service\b/i.test(text) && !/\bout of service\b/i.test(text);
+}
+
 function sourceId(alert) {
   const raw = String(alert?.id || '');
   if (!raw) return null;
@@ -124,7 +150,10 @@ function sourceId(alert) {
 }
 
 function toOutageRows(alerts, stations = RAIL_STATIONS, now = Date.now()) {
-  return (alerts || []).filter(isAccessibilityAlert).map((alert) => {
+  const outages = (alerts || []).filter(
+    (alert) => isAccessibilityAlert(alert) && !isRestorationNotice(alert),
+  );
+  return outages.map((alert) => {
     const text = textForAlert(alert);
     const parsed = parseStationAndUnit(text, stations);
     const lines = parsed.stationLines.length ? parsed.stationLines : routeLines(alert);
@@ -151,4 +180,7 @@ module.exports = {
   parseStationAndUnit,
   toOutageRows,
   slugifyStation,
+  unitKey,
+  isRestorationNotice,
+  MERGE_GAP_MS,
 };

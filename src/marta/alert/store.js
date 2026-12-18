@@ -132,19 +132,22 @@ function listUnresolvedAlerts() {
 // Returns { alertId, threadRootUri } (root = the matched alert's own thread root
 // if it already has one, else its post_uri) or null. Scans recent posted alerts
 // of the same mode, newest first.
-function findThreadableAlert({ mode, routes, now = Date.now() }, windowMs = CHAIN_WINDOW_MS) {
+function findThreadableAlert(
+  { mode, routes, description, now = Date.now() },
+  windowMs = CHAIN_WINDOW_MS,
+) {
   if (!mode) return null;
   const candidates = getDb()
     .prepare(`
       SELECT alert_id, mode, routes, first_seen_ts, last_seen_ts, resolved_ts,
-             post_uri, thread_root_uri
+             post_uri, thread_root_uri, description
       FROM alert_posts
       WHERE post_uri IS NOT NULL AND mode = ?
       ORDER BY first_seen_ts DESC
       LIMIT 50
     `)
     .all(mode);
-  const next = { mode, routes: routes || [], first_seen_ts: now };
+  const next = { mode, routes: routes || [], description, first_seen_ts: now };
   for (const c of candidates) {
     const prev = {
       mode: c.mode,
@@ -152,6 +155,7 @@ function findThreadableAlert({ mode, routes, now = Date.now() }, windowMs = CHAI
       first_seen_ts: c.first_seen_ts,
       last_seen_ts: c.last_seen_ts,
       resolved_ts: c.resolved_ts,
+      description: c.description,
     };
     if (alertsChainable(prev, next, windowMs)) {
       return { alertId: c.alert_id, threadRootUri: c.thread_root_uri || c.post_uri };

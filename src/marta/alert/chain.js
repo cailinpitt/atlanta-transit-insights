@@ -22,14 +22,12 @@ const { routeMatchKey } = require('../routeKeys');
 // without merging a genuinely separate disruption hours later.
 const CHAIN_WINDOW_MS = 45 * 60 * 1000;
 
-// True when two canonical route lists name an overlapping line/route. Empty
-// lists are agency-wide notices: two empty lists overlap (same agency-wide
-// mode), but an agency-wide notice does NOT absorb a route-scoped one, or every
-// "service resumed" would swallow unrelated single-line alerts.
+// True when two canonical route lists name an overlapping line/route. An empty
+// list says nothing about where, so it overlaps nothing: treating two of them as
+// a match chained every route-less notice in a 45-minute stream into one.
 function routesOverlap(a, b) {
   const A = (a || []).map(routeMatchKey).filter(Boolean);
   const B = (b || []).map(routeMatchKey).filter(Boolean);
-  if (A.length === 0 && B.length === 0) return true;
   if (A.length === 0 || B.length === 0) return false;
   return A.some((x) => B.includes(x));
 }
@@ -45,15 +43,34 @@ function alertEndTs(a) {
   return a.first_seen_ts;
 }
 
+// Route-less notices can only be matched on wording: a repost or "Update:" of
+// the very same text.
+function sameNotice(a, b) {
+  const norm = (s) =>
+    String(s || '')
+      .toLowerCase()
+      .replace(/^\s*update\s*:\s*/, '')
+      .replace(/[^a-z0-9]+/g, ' ')
+      .trim();
+  return norm(a) !== '' && norm(a) === norm(b);
+}
+
 // True when `next` is a continuation of `prev` (same mode, overlapping routes,
 // onset within CHAIN_WINDOW_MS of prev's effective end). Each arg is a plain
-// object with `{ mode, routes, first_seen_ts, resolved_ts, last_seen_ts }`. The
+// object with `{ mode, routes, first_seen_ts, resolved_ts, last_seen_ts,
+// description }` (description only matters when neither has routes). The
 // caller sorts a candidate set by first_seen ascending and links consecutive
 // pairs, so chaining is transitive (A→B→C groups even when A and C are far apart).
 function alertsChainable(prev, next, windowMs = CHAIN_WINDOW_MS) {
   if (!prev || !next) return false;
   if (prev.mode !== next.mode) return false;
-  if (!routesOverlap(prev.routes, next.routes)) return false;
+  const routeless = !prev.routes?.length && !next.routes?.length;
+  if (
+    routeless
+      ? !sameNotice(prev.description, next.description)
+      : !routesOverlap(prev.routes, next.routes)
+  )
+    return false;
   return next.first_seen_ts - alertEndTs(prev) <= windowMs;
 }
 

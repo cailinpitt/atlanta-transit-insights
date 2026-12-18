@@ -7,6 +7,7 @@
 // geography across ALL lines, then require 2+ lines and congestion.
 const { clusterByProximity, clusterStats } = require('../shared/geoClusters');
 const { terminalZoneFt } = require('../../shared/geo');
+const { collapseDuplicateTrains } = require('./bunching');
 
 const CROSS_RADIUS_FT = 1500; // station + platform approach (trains are long)
 const MIN_TRAINS = 3;
@@ -50,7 +51,7 @@ function detectCrossLineBunches(
   // queue can't read as a multi-line cluster. `terminalIds` (Set of trainIds)
   // overrides the intrinsic distFt-based derivation for tests.
   const atTerminal = (t) => (terminalIds ? terminalIds.has(t.trainId) : isTrainAtTerminal(t));
-  const positioned = (trains || []).filter(
+  const positioned = collapseDuplicateTrains(trains).filter(
     (t) =>
       Number.isFinite(t?.lat) &&
       Number.isFinite(t?.lon) &&

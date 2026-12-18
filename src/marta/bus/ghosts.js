@@ -6,7 +6,13 @@
 // gates are carried over from CTA unchanged. The simplification vs CTA: MARTA
 // observations carry a GTFS trip_id, so we group by the canonical direction_id
 // (0/1) directly instead of resolving CTA Bus Tracker pids to a direction label.
-const { median, loadScheduleIndex, activeTripsForRoute, headwayForRoute } = require('./schedule');
+const {
+  median,
+  loadScheduleIndex,
+  activeTripsForRoute,
+  activeOverTrailingHour,
+  headwayForRoute,
+} = require('./schedule');
 
 const MISSING_PCT_THRESHOLD = 0.25;
 const MISSING_ABS_THRESHOLD = 3;
@@ -194,7 +200,8 @@ function ghostsFromObservations(
   return detectBusGhosts({
     routes: routes || [...byRoute.keys()],
     getObservations: (r) => byRoute.get(r) || [],
-    expectedActive: (route, direction) => activeTripsForRoute(idx, route, direction, nowDate),
+    expectedActive: (route, direction) =>
+      activeOverTrailingHour((at) => activeTripsForRoute(idx, route, direction, at), nowDate),
     expectedHeadway: (route, direction) => headwayForRoute(idx, route, direction, nowDate),
     onDrop,
     canceledTrips: (route, direction) =>

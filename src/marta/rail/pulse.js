@@ -287,8 +287,15 @@ function detectDeadSegments({ line, geom, stations, headwayMin, now, opts = {} }
     if (corridorBinCount > 0 && coveredBins / corridorBinCount < minCoverageFrac) continue;
     allDirectionsSparse = false;
 
+    // A bin is only cold if trains were timetabled through it: `isExpected`
+    // (from the rail schedule) rules out short-turned tails and the stretch the
+    // first trips of the day haven't reached.
     const coldBefore = now - coldThresholdMs;
-    const cold = lastSeenPerBin.map((ts) => ts < coldBefore);
+    const cold = lastSeenPerBin.map(
+      (ts, i) =>
+        ts < coldBefore &&
+        (!opts.isExpected || opts.isExpected(direction, (i + 0.5) * binLengthFt, coldThresholdMs)),
+    );
 
     let bestStart = -1;
     let bestEnd = -1;

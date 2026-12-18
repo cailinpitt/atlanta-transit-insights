@@ -111,7 +111,12 @@ async function postNewAlert(alert, rel, agentGetter, now = Date.now()) {
   // fresh alert_id. If this one continues a recent same-line thread, reply under
   // its root instead of opening a new thread, and remember the root so the whole
   // chain stays one thread + one website incident.
-  const thread = findThreadableAlert({ mode: rel.mode, routes: rel.routes, now });
+  const thread = findThreadableAlert({
+    mode: rel.mode,
+    routes: rel.routes,
+    description: alert.description,
+    now,
+  });
   const threadRootUri = thread?.threadRootUri ?? null;
 
   if (DRY_RUN) {

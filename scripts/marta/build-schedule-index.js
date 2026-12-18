@@ -231,11 +231,34 @@ async function main() {
     }
   }
 
+  // Rail only: every trip's (firstDep, lastArr, shape) plus where each shape
+  // starts and ends, so src/marta/rail/serviceSchedule.js can tell which
+  // stretches are actually timetabled (short turns, start of service).
+  const railLines = new Set(
+    gtfs.routes.filter((r) => String(r.route_type) === '1').map((r) => r.route_short_name),
+  );
+  const railOut = {};
+  for (const [tripId, meta] of tripMeta) {
+    const fl = firstLast.get(tripId);
+    const points = shapes.get(meta.shapeId)?.points;
+    if (!railLines.has(meta.route) || !fl || fl.firstDep == null || fl.lastArr == null) continue;
+    if (!points?.length) continue;
+    railOut[meta.route] ||= { shapes: {}, trips: {} };
+    const end = points[points.length - 1];
+    railOut[meta.route].shapes[meta.shapeId] = [
+      [points[0].lat, points[0].lon],
+      [end.lat, end.lon],
+    ];
+    railOut[meta.route].trips[meta.dayType] ||= [];
+    railOut[meta.route].trips[meta.dayType].push([fl.firstDep, fl.lastArr, meta.shapeId]);
+  }
+
   const index = {
     generatedAt: Date.now(),
     gtfsCalendarStart: calendar[0]?.start_date ?? null,
     shapes: shapesOut,
     routes: routesOut,
+    rail: railOut,
   };
   Fs.writeFileSync(OUT, JSON.stringify(index));
   console.log(

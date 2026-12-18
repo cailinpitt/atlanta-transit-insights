@@ -136,6 +136,50 @@ Implication: rail can target near-full CTA parity — true speedmaps, gaps,
 bunches, and ghosts (scheduled rows with no materializing train) — rather than
 the plan's honest-fallback "delay/headway map."
 
+### New CQ400 trains (from 2026-12-15)
+
+MARTA's new Stadler CQ400 trains entered passenger service on 2026-12-15.
+Verified that day against every rail source MARTA exposes:
+
+- **`traindata` cannot tell them apart.** It has no car-number or consist
+  field (its only keys are those in the table above). A new train shows up as
+  an ordinary run (e.g. `RED/406`), so every detector treats it as a normal
+  train.
+- **The vehicle server reports car numbers.** MARTA's rider app
+  (`itsmarta.com/ride`) reads `https://tracker.itsmarta.com/vehserver/graphql`
+  (public, no key, CORS `*`). `vehiclePositions { vehicleId routeId tripId lat
+  lon eventTime bearing consist }` covers every bus and train; rail runs are
+  `vehicleId` < 1000 and match `traindata`'s `TRAIN_ID`. `consist` is the list
+  of car numbers. Legacy cars are 1xx–7xx; **new cars are 10xx** (`1033`+`1036`
+  on Gold run 331 and `1037`+`1040` on Red run 431 in November testing). It
+  also returns vehicles last seen days ago, so filter on `eventTime`.
+- **On launch day the new trains' `consist` was blank.** Nearly every legacy
+  train in service listed its cars; the runs riders reported as new (Blue
+  116, and Red 406 / Gold 306) had `consist: null`, as did Red 405 and Green
+  201. So a blank consist is a strong hint, not proof.
+- **OTP marks some of them another way.** `routes(transportModes: [SUBWAY]) …
+  vehiclePositions` returns legacy trains with an empty `label`, plus *extra*
+  labeled vehicles (`220`, `228`, `9999`/`9518`/`9528`, `1812`) that shadow a
+  run (`228` ↔ `RED/406`, `220` ↔ `GOLD/306`) within the feeds' lag (0–1 km).
+  These drop in and out of the response for minutes at a time, the IDs change
+  between appearances, and they missed Blue 116 entirely. OTP also called
+  `228` Gold→Doraville while `traindata` called the same train Red→North
+  Springs. OTP's `stoptimesForDate` for these trips is `realtime: false`.
+- **Trips added in realtime have `ADD…` trip ids** (`ADD1-283-907907`) in the
+  vehicle server and `tracker.itsmarta.com/gtfs/vehiclepositions.pb`, versus
+  `TCSU…` for scheduled runs. Blue 116 ran on one, but so did Green trains,
+  so it does not mark a new train.
+
+The public site's `/newtraintracker` page calls the vehicle server (and OTP,
+for line names, destinations, and next stops) from the browser and shows only
+runs with a car ≥ 1000. A blank `consist` proves nothing: later on launch day
+it was blank on new trains (Red 410 ran 34 min as 1024 + 1021 before the cars
+were listed) and on old ones (seven Red/Gold runs at once at afternoon rush,
+mostly legacy trains whose run number was moving to another train). A run
+that listed new cars stays shown while blank, until it lists old cars. Run
+numbers move between trains at terminals (Blue 106: old cars until Hamilton
+E. Holmes, then 1025 + 1028).
+
 ## Official alerts — `gtfs-rt.itsmarta.com/…/alert/alerts.pb`
 
 **No scraper needed.** Despite the plan's worry about "no documented stable

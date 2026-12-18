@@ -55,6 +55,8 @@
     "marta:accessibility": "node bin/marta/accessibility.js",
     "marta:accessibility:dry": "node bin/marta/accessibility.js --dry-run",
     "marta:export-web": "node bin/marta/export-web.js",
+    "wrapped:generate": "node ../atlanta-transit-alerts/scripts/generate-wrapped.js",
+    "wrapped:thread": "node scripts/wrapped/post-thread.js",
     "marta:publish-data": "sh bin/marta/push-web-data.sh",
     "marta:export-accessibility": "node bin/marta/export-accessibility.js",
     "marta:gen-avatars": "node scripts/marta/generate-avatar.js",

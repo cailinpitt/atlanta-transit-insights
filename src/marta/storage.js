@@ -26,6 +26,10 @@ const Database = require('better-sqlite3');
 const ROLLOFF_MS = 7 * 24 * 60 * 60 * 1000;
 const ACCESSIBILITY_ROLLOFF_MS = 180 * 24 * 60 * 60 * 1000;
 const ACCESSIBILITY_CLEAR_TICKS = 3;
+// How long a restored outage stays in the DB. Longer than the 180-day window the
+// public export publishes (ACCESSIBILITY_ROLLOFF_MS), so a full year of history
+// is still there for year-in-review work.
+const ACCESSIBILITY_RETENTION_MS = 400 * 24 * 60 * 60 * 1000;
 
 let _db = null;
 
@@ -860,7 +864,7 @@ function rolloffOldObservations(now = Date.now()) {
     d.prepare(`DELETE FROM ${t} WHERE ts < ?`).run(cutoff);
   }
   d.prepare('DELETE FROM accessibility_outages WHERE active = 0 AND restored_ts < ?').run(
-    now - ACCESSIBILITY_ROLLOFF_MS,
+    now - ACCESSIBILITY_RETENTION_MS,
   );
 }
 
